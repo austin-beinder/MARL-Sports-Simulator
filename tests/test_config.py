@@ -20,6 +20,8 @@
 #   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
 #     oldest first; folded the function-level citations into this header; added
 #     the module docstring; no behaviour change.
+#   - 2026-11-23: The deferred kick_enabled case runs on the mock: kicking
+#     is built on PyBullet, now the default env. (Austin Beinder)
 # ==============================================================================
 """Tests for config loading and validation (marl/common/config.py).
 

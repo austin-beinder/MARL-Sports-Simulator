@@ -54,6 +54,11 @@
 #     ends, _declutter separates end labels that still overlap (in line
 #     order, inside the axes); curve and goto figures label their ends last,
 #     once the layout is final. 1-2 end figures render as before.
+#   - 2026-11-23: Fixed a merge (d3040a1) that had left render_manifest's
+#     body in a stray second main(), so render_manifest returned None and
+#     --curriculum was gone: restored the body, moved --curriculum into the
+#     record/ad-hoc main(), and curriculum figures save a PDF too again, as
+#     scripts/README.md says. (Austin Beinder)
 # ==============================================================================
 """Report figures. Reads only CSVs that training, ``scripts/evaluate.py`` and
 ``scripts/calibrate.py`` already wrote, so making figures never re-runs anything.
