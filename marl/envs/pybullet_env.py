@@ -39,6 +39,8 @@
 #     behaviour change. (Austin Beinder)
 #   - 2026-11-23: The game is built in _make_game, a hook the soccer adapter
 #     (pybullet_soccer_env.py) overrides; no behaviour change. (Austin Beinder)
+#   - 2026-11-23: The game is built in _make_game, a hook the soccer adapter
+#     (pybullet_soccer_env.py) overrides; no behaviour change. (Austin Beinder)
 # ==============================================================================
 ### AI GENERATED
 """ICD adapter around the PyBullet keep-away game (``pybulletGame.KeepAwayEnv``).
@@ -91,6 +93,10 @@ _UNSET = object()
 
 class PyBulletEnv:
     """ICD-conformant wrapper around ``KeepAwayEnv``. ``reset`` and ``step`` speak plain Python types."""
+
+    # AI GENERATED (2026-11-23: a class attribute, so the soccer adapter can replace it)
+    SCENARIOS: tuple[str, ...] = ("keepaway", "goto_target", "passing_drill",
+                                  *PASS_PRACTICE_SCENARIOS, "claim_ball")
 
     # AI GENERATED (2026-11-23: a class attribute, so the soccer adapter can replace it)
     SCENARIOS: tuple[str, ...] = ("keepaway", "goto_target", "passing_drill",
