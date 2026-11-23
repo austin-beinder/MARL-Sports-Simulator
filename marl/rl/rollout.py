@@ -25,6 +25,8 @@
 #     call head's own advantage. Pylint cleanup: wrapped lines over 100
 #     characters and set _reward_memory in __init__
 #     (attribute-defined-outside-init); no behaviour change. (Austin Beinder)
+#   - 2026-11-23: EpisodeRecord.outcome (soccer: win, loss or draw).
+#     (Austin Beinder)
 #   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
 #     oldest first; no behaviour change.
 # ==============================================================================
@@ -119,6 +121,8 @@ class EpisodeRecord:
     called: float = 0.0
     miscalled: float = 0.0  # how loudly the other blues had called for those pickups, summed
     ### END AI GENERATED
+    # AI GENERATED (2026-11-23): soccer: "win", "loss" or "draw"; None in other scenarios
+    outcome: str | None = None
 
 
 @dataclass(frozen=True)
@@ -227,6 +231,7 @@ class RolloutCollector:
                         pickups=self._reward_memory.pickups,  # AI GENERATED (2026-11-13)
                         called=self._reward_memory.called,  # AI GENERATED (2026-11-13)
                         miscalled=self._reward_memory.miscalled,  # AI GENERATED (2026-11-13)
+                        outcome=self._reward_memory.outcome,  # AI GENERATED (2026-11-23)
                     )
                 )
                 self._s = None  # no auto-reset (ICD §4): the next step starts a new episode
