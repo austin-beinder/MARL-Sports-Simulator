@@ -36,6 +36,9 @@ Usage:
   2026-11-10: §9: optional RL-side pass rules: a catch paid by its length,
     and a minimum pass distance.
   2026-11-11: §9: the catch_start_mix reset option (keepaway).
+  2026-11-24: §8, §9: soccer kickoff layouts (the soccer_start_mix reset option
+    and its options); reset's info names a kickoff layout's start_type. Decisions
+    by Austin Beinder.
   2026-11-11: §9: pass_practice_moving runs to the time limit (no one-kick
     limit); the RL side pays each catch when it happens.
   2026-11-13: §5: s["ball"]["passer"], the blue who passed the ball to its
@@ -256,7 +259,8 @@ RL side.
   the ball, which it is standing on).
 - **Spawning:** a "blue possession" start places the ball on a blue player (possessed at step 0). A
   reset **never** starts with red possession: red spawns at least `min_red_ball_dist`
-  (> `possession_radius`) from the ball.
+  (> `possession_radius`) from the ball. Soccer kickoff layouts (§9, 2026-11-24) may start with a
+  red nearest the ball, but the ball is always loose: nobody starts holding it.
 
 ## 9. `info`, `reset` options, scenarios
 
@@ -276,7 +280,9 @@ info = {
 ```
 
 At `reset`, `events` is empty and `kick_applied` is all False. The episode length (the evaluation
-metric) is `s["step"]` at episode end, in control steps.
+metric) is `s["step"]` at episode end, in control steps. A soccer reset that drew a kickoff layout
+(2026-11-24) also returns `info["start_type"]`: `"kickoff_blue"`, `"kickoff_red"` or
+`"kickoff_red_upfield"` (it can't be read off `s`); every other reset leaves it out.
 
 **`reset(seed, options)`, where `options` controls the start distribution:**
 
@@ -294,8 +300,21 @@ options = {
     "catch_start_mix": float,    # keepaway only: share of resets in the pass_practice layout (a blue holding
                                  # the ball, teammates pass_distance away) plus red min_red_ball_dist from
                                  # the ball; 0 = the usual starts (2026-11-11, for the curriculum)
+    # soccer only (2026-11-24): kickoff layouts (marl/common/spawn.py _kickoff_spawn)
+    "soccer_start_mix": float,   # share of resets that use a kickoff layout; 0 = the usual starts
+    "ball_spot_weights": [float, float, float],  # the loose ball within 1 m of blue's quarter
+                                 # (x = -Lx/4), the centre or red's quarter (x = +Lx/4), by these weights
+    "red_ball_share": float,     # how often a red (not a blue) stands near_ball_dist from the ball
+    "near_ball_dist": float,     # that player's distance from the ball (+-20%; > possession_radius)
+    "opponent_ball_dist": float, # every opponent starts at least this far from the ball
+    "upfield_share": float,      # red on the ball: how often 1 to n_blue blues start past the ball,
+                                 # each able to reach its goal mouth 0.5 s before red could carry it in
 }
 ```
+
+In a kickoff layout everyone but the near player starts on their own side of the ball's x (blues
+west, the goal side; reds east), apart from upfield blues. The env needs the speeds for the
+upfield rule (`sample_spawn(..., soccer_speeds=(free blue, free red, carrying red))`).
 
 - All bodies spawn at randomized positions within these constraints, deterministically for a given seed.
 - Overlapping spawns must be impossible (PyBullet resolves them violently).

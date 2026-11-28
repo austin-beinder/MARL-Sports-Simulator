@@ -6,6 +6,7 @@ Author:  Austin Beinder
 Usage:
   2026-11-13: Generated this entire file: how to plot a curriculum run's
     progress with scripts/plot.py --curriculum.
+  2026-11-24: The soccer figure's win rate per start type. (Austin Beinder)
   2026-11-27: The report figures now come from the golden records; a section
     on plot_team_size.py, the team-size record's ad-hoc figures (backlog
     task 16). (JC Stinson III)
@@ -33,6 +34,12 @@ It makes two figures, named after the run folder:
   - Passes per episode.
   - Share of kicks caught, with the gate.
   - Shaping reward and kicks per step.
+- `<run>_soccer`: only if the run has `soccer` stages (2026-11-23).
+  - Blue's win / loss / draw rates in training (episode-weighted 10-iteration
+    mean) and in eval.
+  - Episode length, and reward per step (total and shaping).
+  - Once a stage logs it (2026-11-24), the training win rate per start type:
+    the usual starts and each soccer kickoff layout.
 
 A stage that hasn't finished is drawn to its step cap, with a dotted line where
 it is now, so you can plot a run while it trains. A stage that `--start-at`

@@ -17,6 +17,7 @@
 #     characters; no behaviour change. (Austin Beinder)
 #   - 2026-11-23: The deferred kick_enabled case runs on the mock: kicking
 #     is built on PyBullet, now the default env. (Austin Beinder)
+#   - 2026-11-24: The soccer kickoff layout reset options. (Austin Beinder)
 #   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
 #     oldest first; folded the function-level citations into this header; added
 #     the module docstring; no behaviour change.
@@ -100,7 +101,10 @@ def test_reset_options_match_icd_keys():
     assert set(opts) == {"start_mix", "require_blue_closer", "min_clearance", "min_red_ball_dist",
                          "max_ball_dist",  # AI GENERATED (max_ball_dist)
                          "drill_radius", "pass_distance",  # AI GENERATED (2026-11-08, 2026-11-09)
-                         "catch_start_mix"}  # AI GENERATED (2026-11-11)
+                         "catch_start_mix",  # AI GENERATED (2026-11-11)
+                         # AI GENERATED (2026-11-24): soccer kickoff layouts
+                         "soccer_start_mix", "ball_spot_weights", "red_ball_share",
+                         "near_ball_dist", "opponent_ball_dist", "upfield_share"}
 
 
 def test_catch_start_mix_must_be_a_share():  # AI GENERATED (2026-11-11)

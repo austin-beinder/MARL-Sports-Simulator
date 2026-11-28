@@ -29,6 +29,8 @@
 #     since labels no longer leave the axes; the close-pair test checks the
 #     split by position, since 3+ ends now center their labels first (backlog
 #     task 16).
+#   - 2026-11-23: The soccer curriculum figure (<run>_soccer) and its
+#     episode-weighted win / loss / draw mean. (Austin Beinder)
 # ==============================================================================
 """Tests for the figures (marl/plots.py), on synthetic run directories.
 
@@ -60,6 +62,8 @@ from marl.plots import (
     assign_colors,
     eval_curves,
     fig_catch_stages,  # AI GENERATED (2026-11-13)
+    fig_soccer_stages,  # AI GENERATED (2026-11-23)
+    _episode_weighted_mean,  # AI GENERATED (2026-11-23)
     fig_curves,
     main,
     mean_std,
@@ -466,6 +470,34 @@ def test_no_catch_figure_without_pass_practice_stages(tmp_path):
     data["shared"]["scenario"] = "keepaway"
     config.write_text(json.dumps(data))
     assert fig_catch_stages(run, tmp_path) is None
+### END AI GENERATED
+
+
+### AI GENERATED (2026-11-23: the soccer figure)
+def test_soccer_figure_only_for_soccer_stages(tmp_path):
+    run = fake_curriculum(tmp_path)
+    assert fig_soccer_stages(run, tmp_path / "none") is None  # no soccer stage
+    config = run / "02_keepaway" / "config.json"
+    data = json.loads(config.read_text())
+    data["shared"].update(scenario="soccer", soccer={"red_policy": "dribble"})
+    config.write_text(json.dumps(data))
+    train = run / "02_keepaway" / "train.csv"
+    write_csv(train, [{**r, "ep_episodes": 4, "ep_win_rate": 0.25, "ep_loss_rate": 0.5,
+                       "ep_draw_rate": 0.25} for r in _read_rows(train)])
+    out = tmp_path / "figures"
+    assert main(["--curriculum", str(run), "--out", str(out)]) == 0
+    assert (out / "curriculum_x_seed0_soccer.png").exists()
+
+
+def _read_rows(path):
+    with open(path, newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
+def test_episode_weighted_mean_skips_iterations_without_episodes():
+    rate = np.array([1.0, np.nan, 0.0])
+    episodes = np.array([1.0, 0.0, 3.0])
+    assert np.allclose(_episode_weighted_mean(rate, episodes, 10), [1.0, 1.0, 0.25])
 ### END AI GENERATED
 
 

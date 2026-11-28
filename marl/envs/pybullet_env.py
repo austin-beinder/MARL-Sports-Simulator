@@ -84,7 +84,7 @@ import numpy as np
 
 # AI GENERATED (drill sets)
 from marl.common.config import FROZEN_SCENARIOS, PASS_PRACTICE_SCENARIOS, SharedConfig
-from marl.common.spawn import RESET_OPTION_KEYS, sample_spawn
+from marl.common.spawn import KICKOFF_START_TYPES, RESET_OPTION_KEYS, sample_spawn
 from marl.envs.mock_env import parse_actions, parse_calls  # AI GENERATED (2026-11-13: parse_calls)
 from pybulletGame import Entity, KeepAwayConfig, KeepAwayEnv
 
@@ -174,11 +174,19 @@ class PyBulletEnv:
             player_radius=self.cfg.player_radius,
             possession_radius=self.cfg.possession_radius,
             options=opts,
+            ### AI GENERATED (2026-11-24): a kickoff layout's upfield blues must get back in time
+            soccer_speeds=(self.cfg.max_speed * self.cfg.free_speed_factor, self.cfg.red_max_speed,
+                           self.cfg.red_max_speed * self.cfg.soccer.red_carry_speed_factor),
         )
         self._seed = seed  # seeds the steal roll in Ball, so episodes replay exactly
         self._place(sp.blue_pos, sp.red_pos, sp.ball_pos, sp.holder)
         self._step = 0
         s = self._state()
+        ### AI GENERATED (2026-11-24): a kickoff layout's start type can't be read off s
+        info = self._info([])
+        if sp.start_type in KICKOFF_START_TYPES:
+            info["start_type"] = sp.start_type
+        ### END AI GENERATED
         # AI GENERATED (2026-11-08)
         if ((self._frozen or self.cfg.scenario in PASS_PRACTICE_SCENARIOS)
                 and not any(b["has_possession"] for b in s["blue"])):
@@ -186,7 +194,7 @@ class PyBulletEnv:
             raise RuntimeError(
                 f"a {self.cfg.scenario} episode must start with a blue holding the ball"
             )
-        return s, self._info([])
+        return s, info  # AI GENERATED (2026-11-24: info)
 
     def step(self, actions: dict[str, Any]) -> tuple[dict, bool, bool, dict]:
         if not self._ready:

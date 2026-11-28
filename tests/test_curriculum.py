@@ -28,6 +28,10 @@
 #   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
 #     oldest first; added the module docstring; no behaviour change.
 #     (JC Stinson III)
+#   - 2026-11-24: soccer_1v1's stage 2 red carries at 1.5 m/s and anneals
+#     the lr. (Austin Beinder)
+#   - 2026-11-24: [stage.train_start] (training resets only), and stage 2's
+#     kickoff layouts. (Austin Beinder)
 # ==============================================================================
 """Tests for curriculum training (curriculum/runner.py and train()'s hooks).
 
@@ -55,6 +59,7 @@ from curriculum.runner import (
     run_curriculum,
     stage_number,  # AI GENERATED (2026-11-11)
     stage_configs,
+    training_start_config,  # AI GENERATED (2026-11-24)
 )
 from marl.common.config import config_from_dict, config_to_dict
 from marl.common.spawn import START_FREE_BALL, sample_spawn
@@ -432,6 +437,32 @@ def test_stage_without_levels_and_keep_training_after_passing():
 
 
 # --- Loading -------------------------------------------------------------------------------------
+### AI GENERATED (2026-11-24: [stage.train_start])
+def test_train_start_changes_training_resets_but_not_eval(tmp_path):
+    text = TWO_STAGES + "\n[stage.train_start]\nstart_mix = 1.0\n"
+    c = load_curriculum(write(tmp_path, text))
+    cfg = stage_configs(c)[1]
+    assert c.stages[1].train_start == {"start_mix": 1.0}
+    assert cfg.shared.start.start_mix == 0.0  # the stage's config: eval's starts
+    assert training_start_config(cfg, c.stages[1]).shared.start.start_mix == 1.0
+    messages = []
+    run_curriculum(c, out_dir=tmp_path / "cur", log=messages.append)
+    assert any("training starts start_mix = 1.0" in m for m in messages)
+    train_rows = rows(tmp_path / "cur" / "02_free_ball" / "train.csv")
+    assert sum(int(r["ep_n_free_ball"]) for r in train_rows) == 0  # trained on possession starts
+    eval_rows = rows(tmp_path / "cur" / "02_free_ball" / "eval.csv")
+    assert all(int(r["n_possession"]) == 0 for r in eval_rows)  # evaluated on free balls
+
+
+@pytest.mark.parametrize("table, match", [("nonsense = 1", "train_start keys"),
+                                          ("start_mix = 2.0", "start_mix"),
+                                          ("max_ball_dist = 1.0", "stepped by levels")])
+def test_train_start_is_checked_up_front(tmp_path, table, match):
+    with pytest.raises(ValueError, match=match):
+        stage_configs(load_curriculum(write(tmp_path, TWO_STAGES + f"\n[stage.train_start]\n{table}\n")))
+### END AI GENERATED
+
+
 def write(tmp_path, text):
     path = tmp_path / "c.toml"
     path.write_text(text, encoding="utf-8")
@@ -669,6 +700,75 @@ def test_restart_needs_the_previous_stage_or_a_checkpoint(tmp_path):
 def test_bad_start_at_raises(tmp_path, start_at, error):
     with pytest.raises(ValueError, match=error):
         stage_number(load_curriculum(write(tmp_path, TWO_STAGES)), start_at)
+### END AI GENERATED
+
+
+### AI GENERATED (2026-11-23: init_from in the curriculum TOML; the soccer curriculum)
+def test_toml_init_from_starts_stage_1_from_the_checkpoint(tmp_path):
+    a = train(tiny_cfg(), tmp_path / "a", log=lambda _m: None)
+    b = train(tiny_cfg(), tmp_path / "b", log=lambda _m: None)
+    ckpt_a = (a.out_dir / "checkpoints" / "final.pt").as_posix()
+    path = write(tmp_path, TWO_STAGES.replace('env = "mock"',
+                                              f'env = "mock"\ninit_from = "{ckpt_a}"'))
+    c = load_curriculum(path)
+    assert c.init_from == Path(ckpt_a)
+
+    messages = []
+    run_curriculum(c, out_dir=tmp_path / "toml", log=messages.append)
+    assert any("warm start" in m and str(tmp_path / "a") in m for m in messages)
+
+    # --init-from wins over the TOML
+    messages = []
+    run_curriculum(c, out_dir=tmp_path / "cli", init_from=b.out_dir / "checkpoints" / "final.pt",
+                   log=messages.append)
+    assert any("warm start" in m and str(tmp_path / "b") in m for m in messages)
+    assert not any(str(tmp_path / "a") in m for m in messages)
+
+    # a restart at stage 2 starts from stage 1's final.pt, not the TOML's checkpoint
+    messages = []
+    run_curriculum(c, out_dir=tmp_path / "toml", start_at=2, overwrite=True, log=messages.append)
+    assert any("warm start" in m and "01_possession" in m for m in messages)
+    assert not any(str(tmp_path / "a") in m for m in messages)
+
+
+def test_a_missing_toml_init_from_raises_before_training(tmp_path):
+    path = write(tmp_path, TWO_STAGES.replace('env = "mock"',
+                                              'env = "mock"\ninit_from = "runs/no_such/final.pt"'))
+    c = load_curriculum(path)
+    assert c.init_from == ROOT / "runs" / "no_such" / "final.pt"  # repo-relative
+    with pytest.raises(FileNotFoundError, match="no_such"):
+        run_curriculum(c, out_dir=tmp_path / "x", log=lambda _m: None)
+
+
+def test_soccer_curriculum_loads():
+    c = load_curriculum(ROOT / "curriculum" / "soccer_1v1.toml")
+    configs = stage_configs(c)
+    assert [s.name for s in c.stages] == ["dribbling_red", "two_v_two"]
+    # survival says nothing in soccer: no gate
+    assert all(s.threshold is None for s in c.stages)
+    assert all(cfg.shared.scenario == "soccer" and cfg.shared.soccer.red_policy == "dribble"
+               and cfg.run.total_steps == 1_000_000 and cfg.run.env == "pybullet"
+               and cfg.rl.kick_enabled for cfg in configs)
+    assert [(cfg.shared.n_blue, cfg.shared.n_red) for cfg in configs] == [(1, 1), (2, 2)]
+    # stage 2 (2026-11-24): red has blue's speeds, 2.0 m/s free and 1.5 m/s carrying
+    assert [cfg.shared.red_max_speed for cfg in configs] == [1.8, 2.0]
+    assert [cfg.shared.soccer.red_carry_speed_factor for cfg in configs] == [1.0, 0.75]
+    two = configs[1].shared
+    assert two.max_speed * two.free_speed_factor == two.red_max_speed
+    assert (two.max_speed * two.carry_speed_factor
+            == two.red_max_speed * two.soccer.red_carry_speed_factor == 1.5)
+    assert [cfg.rl.new_player_init for cfg in configs] == ["zero", "random"]
+    assert [cfg.rl.ppo.lr_decay for cfg in configs] == ["none", "linear"]  # 2026-11-24
+    ### AI GENERATED (2026-11-24): stage 2 trains mostly from kickoff layouts; eval doesn't
+    assert c.stages[0].train_start == {}
+    assert all(cfg.shared.start.soccer_start_mix == 0 for cfg in configs)  # eval: usual starts
+    train_start = training_start_config(configs[1], c.stages[1]).shared.start
+    assert train_start.soccer_start_mix == 0.8 and train_start.red_ball_share > 0.5
+    assert train_start.ball_spot_weights[2] < min(train_start.ball_spot_weights[:2])
+    ### END AI GENERATED
+    # the keep-away curriculum's free_ball actor (1v1 keep-away, kicking)
+    assert c.init_from == (ROOT / "runs" / "curriculum_keepaway_1v1_pybullet_seed0"
+                           / "02_free_ball" / "checkpoints" / "final.pt")
 ### END AI GENERATED
 
 def test_printed_line_shows_the_gate(tmp_path):

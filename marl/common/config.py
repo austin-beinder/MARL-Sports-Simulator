@@ -44,6 +44,13 @@
 #     size), from docs/soccer_env_plan.md. (Austin Beinder)
 #   - 2026-11-23: shared.soccer.red_policy ("chase" or "dribble"), from
 #     docs/red_dribble_plan.md. (Austin Beinder)
+#   - 2026-11-24: shared.soccer.red_carry_speed_factor (a red carrier's speed
+#     as a fraction of red_max_speed). (Austin Beinder)
+#   - 2026-11-24: rl.ppo.lr_decay ("none" or "linear" to 0 over the run).
+#     (Austin Beinder)
+#   - 2026-11-24: The soccer kickoff layout start options (soccer_start_mix,
+#     ball_spot_weights, red_ball_share, near_ball_dist, opponent_ball_dist,
+#     upfield_share). (Austin Beinder)
 # ==============================================================================
 """Configuration schema, TOML loading and validation.
 
@@ -86,6 +93,7 @@ OPTIONS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "env": (frozenset({"mock", "pybullet"}), frozenset()),  # AI GENERATED
     "new_player_init": (frozenset({"zero", "random"}), frozenset()),  # AI GENERATED (2026-11-12)
     "red_policy": (frozenset({"chase", "dribble"}), frozenset()),  # AI GENERATED (2026-11-23: soccer)
+    "lr_decay": (frozenset({"none", "linear"}), frozenset()),  # AI GENERATED (2026-11-24)
 }
 
 # Reward term names (#14). The registry in marl/rl/reward.py must match these
@@ -151,6 +159,20 @@ class StartConfig:
     # blue holding the ball, its teammates pass_distance away) with red anywhere min_red_ball_dist
     # from the ball. A curriculum steps it from 1 to 0. 0 = the usual starts.
     catch_start_mix: float = 0.0  # AI GENERATED
+    ### AI GENERATED (2026-11-24: soccer kickoff layouts, marl/common/spawn.py)
+    # soccer only: the share of resets that use a kickoff layout instead of the usual starts.
+    # 0 = the usual starts, drawn exactly as before the option existed.
+    soccer_start_mix: float = 0.0
+    # Where a kickoff layout's ball starts (within 1 m of the spot): weights for blue's quarter
+    # (x = -Lx/4, red attacking), the centre spot, and red's quarter (x = +Lx/4, blue attacking)
+    ball_spot_weights: tuple[float, ...] = (1.0, 1.0, 1.0)
+    red_ball_share: float = 0.5  # how often red (not blue) is the team on the ball
+    near_ball_dist: float = 1.0  # m: the loose ball starts about this far from that team's player
+    opponent_ball_dist: float = 3.0  # m: every opponent starts at least this far from the ball
+    # When red is on the ball: how often 1 to n_blue blues start upfield (past the ball), each
+    # still able to get back to its goal mouth before red could carry the ball in
+    upfield_share: float = 0.5
+    ### END AI GENERATED
 
     def to_reset_options(self) -> dict[str, Any]:
         return dataclasses.asdict(self)
@@ -169,6 +191,9 @@ class SoccerShared:
     # Red's fixed policy (pybulletGame.SoccerConfig.red_policy, docs/red_dribble_plan.md): "chase"
     # the ball, or "dribble": a red with the ball carries it into blue's goal, the others chase it.
     red_policy: str = "chase"
+    # 2026-11-24: a red carrying the ball moves at red_max_speed x this (1.0: no slower than
+    # without it). 0.75 with red_max_speed 2.0 is blue's own 1.5 m/s carry, so blue can catch it.
+    red_carry_speed_factor: float = 1.0
 ### END AI GENERATED
 
 
@@ -245,6 +270,9 @@ class PPOConfig:
     ent_coef: float = 0.001
     max_grad_norm: float = 0.5
     hidden_sizes: tuple[int, ...] = (64, 64)
+    # AI GENERATED (2026-11-24): "linear" anneals both optimizers' lr from lr at the first
+    # iteration to 0 at the end of the run (CleanRL's anneal_lr); "none" keeps it constant.
+    lr_decay: str = "none"
 
 
 @dataclass(frozen=True)
@@ -503,6 +531,23 @@ def _validate_shared(s: SharedConfig) -> None:
     _require(s.soccer.goal_width < s.field_size[1], "shared.soccer.goal_width must be < the field width")
     _require(s.soccer.goal_depth > 0, "shared.soccer.goal_depth must be > 0")
     _check_option("red_policy", s.soccer.red_policy)
+    _require(0 < s.soccer.red_carry_speed_factor <= 1,
+             "shared.soccer.red_carry_speed_factor must be in (0, 1]")  # 2026-11-24
+    ### END AI GENERATED
+    ### AI GENERATED (2026-11-24: soccer kickoff layouts)
+    _require(0.0 <= st.soccer_start_mix <= 1.0, "shared.start.soccer_start_mix must be in [0, 1]")
+    _require(st.soccer_start_mix == 0 or s.scenario == "soccer",
+             "shared.start.soccer_start_mix needs the soccer scenario")
+    _require(len(st.ball_spot_weights) == 3 and all(w >= 0 for w in st.ball_spot_weights)
+             and sum(st.ball_spot_weights) > 0,
+             "shared.start.ball_spot_weights must be 3 weights >= 0 (blue's quarter, centre, "
+             "red's quarter), not all 0")
+    _require(0.0 <= st.red_ball_share <= 1.0, "shared.start.red_ball_share must be in [0, 1]")
+    _require(st.near_ball_dist > s.possession_radius,
+             "shared.start.near_ball_dist must be > possession_radius (the ball starts loose)")
+    _require(st.opponent_ball_dist > st.near_ball_dist,
+             "shared.start.opponent_ball_dist must be > near_ball_dist")
+    _require(0.0 <= st.upfield_share <= 1.0, "shared.start.upfield_share must be in [0, 1]")
     ### END AI GENERATED
 
 
@@ -577,6 +622,7 @@ def _validate_rl(cfg: Config) -> None:
     for name in ("lr", "adam_eps", "max_grad_norm"):
         _require(getattr(p, name) > 0, f"rl.ppo.{name} must be > 0")
     _require(p.ent_coef >= 0, "rl.ppo.ent_coef must be >= 0")
+    _check_option("lr_decay", p.lr_decay)  # AI GENERATED (2026-11-24)
     _require(len(p.hidden_sizes) >= 1 and all(h >= 1 for h in p.hidden_sizes), "rl.ppo.hidden_sizes must be positive")
 
 

@@ -10,6 +10,8 @@ Usage:
   - 2026-11-23: Tests for red_policy = "dribble" (red carries the ball into blue's goal, from the
     middle and from near a sideline; other reds chase their own carrier; a loose ball is still
     chased; unknown policies raise). (Austin Beinder)
+  - 2026-11-24: Tests for red_carry_speed_multiplier (a red carrier's speed; a red without the
+    ball keeps full speed). (Austin Beinder)
 """
 
 ### AI GENERATED
@@ -282,6 +284,40 @@ class TestDribblingRed(SoccerEnvTestCase):
     def test_unknown_red_policy_raises(self):
         with self.assertRaises(ValueError):
             SoccerEnv(dataclasses.replace(CONFIG, red_policy="shoot"))
+
+    def carrier_speed(self, multiplier):
+        """A red carrier's speed after 10 steps from (2, 0), red_max_speed 2.0."""
+        env = SoccerEnv(dataclasses.replace(self.config, red_max_speed=2.0,
+                                            red_carry_speed_multiplier=multiplier))
+        try:
+            env.reset(seed=0, options={"blue_position": FAR_BLUE, "red_position": (2.0, 0.0),
+                                       "red_ball_holder": 0})
+            for _ in range(10):
+                env.step((0.0, 0.0))
+            self.assertIs(env.ball.possession_player, env.reds[0])
+            return float(np.linalg.norm(env.reds[0].velocity[:2]))
+        finally:
+            env.close()
+
+    def test_red_carrier_keeps_its_speed_by_default(self):  # 2026-11-24
+        self.assertEqual(SoccerConfig().red_carry_speed_multiplier, 1.0)
+        self.assertAlmostEqual(self.carrier_speed(1.0), 2.0, delta=0.05)
+
+    def test_red_carrier_slows_by_the_multiplier(self):  # 2026-11-24
+        self.assertAlmostEqual(self.carrier_speed(0.75), 1.5, delta=0.05)
+
+    def test_a_red_without_the_ball_keeps_full_speed(self):  # 2026-11-24
+        env = SoccerEnv(dataclasses.replace(self.config, red_max_speed=2.0,
+                                            red_carry_speed_multiplier=0.75))
+        try:
+            env.reset(seed=0, options={"blue_position": FAR_BLUE, "red_position": (6.0, 0.0),
+                                       "ball_position": (-6.0, 0.0)})
+            for _ in range(10):
+                env.step((0.0, 0.0))
+            self.assertIsNone(env.ball.possession_player)
+            self.assertAlmostEqual(float(np.linalg.norm(env.reds[0].velocity[:2])), 2.0, delta=0.05)
+        finally:
+            env.close()
 
 
 class TestKeepAwayKicksUnchanged(unittest.TestCase):

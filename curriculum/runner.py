@@ -20,6 +20,8 @@
 #     behaviour change.
 #   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
 #     oldest first; no behaviour change. (JC Stinson III)
+#   - 2026-11-24: [stage.train_start]: start options for a stage's training
+#     resets only; eval keeps the config's starts. (Austin Beinder)
 # ==============================================================================
 """
 Curriculum training: run a list of training stages in order, each one starting from the
@@ -57,6 +59,10 @@ Difficulty levels (the CACTUS idea, Phan et al. 2024, papers/currcilum.pdf):
 
 eval.csv always measures the stage's real task (its config's own start options), not the
 current level, so it shows how the curriculum is doing on the thing we care about.
+
+Training-only starts (2026-11-24): a stage's [stage.train_start] table holds start options (any
+[shared.start] key) for its training resets only, e.g. soccer kickoff layouts that put blue on
+defence more often. The stage's config, and so eval.csv, keeps the usual starts.
 
 Restarting part way (2026-11-11): --start-at N (a 1-based stage number or a stage name) skips
 stages 1 to N-1 and starts stage N from stage N-1's final.pt, i.e. from
@@ -121,6 +127,8 @@ class Stage:
     stop_when_passed: bool = True  # end the stage when the gate passes on the last level
     # config overrides, e.g. {"shared": {"start": {...}}}
     overrides: dict = field(default_factory=dict)
+    # AI GENERATED (2026-11-24): start options for the TRAINING resets only; eval keeps the config's
+    train_start: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -153,6 +161,15 @@ def load_curriculum(path) -> Curriculum:
         if stage.levels and stage.threshold is None:
             raise ValueError(f"stage {stage.name!r}: levels need a threshold "
                              "(the gate that moves them up)")
+        ### AI GENERATED (2026-11-24)
+        unknown = set(stage.train_start) - RESET_OPTION_KEYS
+        if unknown:
+            raise ValueError(f"stage {stage.name!r}: train_start keys must be reset options "
+                             f"{sorted(RESET_OPTION_KEYS)}, got {sorted(unknown)}")
+        if stage.option is not None and stage.option in stage.train_start:
+            raise ValueError(f"stage {stage.name!r}: {stage.option} is stepped by levels; "
+                             "leave it out of train_start")
+        ### END AI GENERATED
         if stage.window < 2 or stage.confidence < 0:
             raise ValueError(f"stage {stage.name!r}: window must be >= 2 and confidence >= 0")
         stages.append(stage)
@@ -295,11 +312,20 @@ def stage_configs(curriculum: Curriculum, seed: int | None = None,
         overrides = copy.deepcopy(stage.overrides)
         overrides.setdefault("run", {})["total_steps"] = stage.total_steps
         cfg = with_overrides(base, overrides)
+        train_cfg = training_start_config(cfg, stage)  # AI GENERATED (2026-11-24): raises if invalid
         for value in stage.levels:
             # raises if a level is invalid
-            with_overrides(cfg, {"shared": {"start": {stage.option: value}}})
+            with_overrides(train_cfg, {"shared": {"start": {stage.option: value}}})
         configs.append(cfg)
     return configs
+
+
+### AI GENERATED (2026-11-24: train_start)
+def training_start_config(cfg: Config, stage: Stage) -> Config:
+    """The stage's config with its train_start applied: what the training resets start from.
+    The stage's own config (and so eval.csv) keeps its start options."""
+    return with_overrides(cfg, {"shared": {"start": stage.train_start}}) if stage.train_start else cfg
+### END AI GENERATED
 
 
 SUMMARY_COLUMNS = ["stage", "name", "iterations", "env_steps", "option",  # AI GENERATED
@@ -392,7 +418,14 @@ def run_curriculum(curriculum: Curriculum, *, seed=None, env=None, out_dir=None,
             log(f"[curriculum] stage {k}/{len(configs)} {stage.name} "
                 f"({cfg.shared.scenario}, {cfg.shared.n_blue}v{cfg.shared.n_red}): "
                 f"up to {stage.total_steps:,} steps, {gate}{levels}")
-            controller = StageCurriculum(stage, cfg.shared.start.to_reset_options(),
+            # AI GENERATED (2026-11-24): train_start applies to the training resets only
+            train_options = training_start_config(cfg, stage).shared.start.to_reset_options()
+            train_text = (", training starts " + ", ".join(f"{k} = {v}" for k, v in
+                                                          stage.train_start.items())
+                          if stage.train_start else "")
+            if train_text:
+                log(f"[curriculum] {stage.name}{train_text} (eval keeps the config's starts)")
+            controller = StageCurriculum(stage, train_options,
                                          cfg.shared.max_episode_steps, log,
                                          catch_gate=cfg.shared.scenario in PASS_PRACTICE_SCENARIOS)
             result = train(cfg, stage_dir, overwrite=overwrite, log=log, init_from=init_from,

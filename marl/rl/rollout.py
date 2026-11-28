@@ -27,8 +27,8 @@
 #     (attribute-defined-outside-init); no behaviour change. (Austin Beinder)
 #   - 2026-11-23: EpisodeRecord.outcome (soccer: win, loss or draw).
 #     (Austin Beinder)
-#   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
-#     oldest first; no behaviour change.
+#   - 2026-11-24: A soccer kickoff layout's start type comes from reset's info.
+#     (Austin Beinder)
 # ==============================================================================
 """Rollout collection: step the env with the current policy and fill the buffer.
 
@@ -244,8 +244,9 @@ class RolloutCollector:
 
     def _begin_episode(self) -> None:
         seed = int(self._seed_rng.integers(0, 2**31 - 1))
-        self._s, _ = self.env.reset(seed=seed, options=self._reset_options)
-        self._start_type = start_type_of(self._s, self.cfg.shared.scenario)
+        self._s, info = self.env.reset(seed=seed, options=self._reset_options)
+        # AI GENERATED (2026-11-24): a soccer kickoff layout names itself in reset's info
+        self._start_type = info.get("start_type") or start_type_of(self._s, self.cfg.shared.scenario)
         self._ep_base = 0.0  # unscaled base rewards summed over the episode (it may span rollouts)
         # AI GENERATED (2026-11-08): pass bookkeeping
         self._reward_memory = self.reward_fn.new_episode()

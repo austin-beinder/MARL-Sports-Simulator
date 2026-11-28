@@ -59,6 +59,11 @@
 #     --curriculum was gone: restored the body, moved --curriculum into the
 #     record/ad-hoc main(), and curriculum figures save a PDF too again, as
 #     scripts/README.md says. (Austin Beinder)
+#   - 2026-11-23: --curriculum also writes <run>_soccer for runs with soccer
+#     stages: win / loss / draw rates (training and eval), episode length
+#     and reward per step. (Austin Beinder)
+#   - 2026-11-24: The soccer figure gets a fifth panel, the training win rate
+#     per start type, once a stage logs it (kickoff layouts). (Austin Beinder)
 # ==============================================================================
 """Report figures. Reads only CSVs that training, ``scripts/evaluate.py`` and
 ``scripts/calibrate.py`` already wrote, so making figures never re-runs anything.
@@ -1026,6 +1031,111 @@ def fig_catch_stages(run_dir: str | Path, out_dir: Path) -> Path | None:
 ### END AI GENERATED
 
 
+### AI GENERATED (2026-11-23: soccer stages)
+OUTCOMES = (("win", PALETTE[2]), ("loss", PALETTE[3]), ("draw", MUTED))  # blue's view
+### AI GENERATED (2026-11-24: soccer kickoff layouts' start types)
+START_SERIES = (("normal", MUTED), ("kickoff_blue", PALETTE[0]), ("kickoff_red", PALETTE[1]),
+                ("kickoff_red_upfield", PALETTE[4]))
+START_LABELS = {"normal": "usual starts", "kickoff_blue": "kickoff, blue on the ball",
+                "kickoff_red": "kickoff, red on the ball",
+                "kickoff_red_upfield": "kickoff, red on the ball, blues upfield"}
+### END AI GENERATED
+
+
+def _episode_weighted_mean(rate: np.ndarray, episodes: np.ndarray, n: int) -> np.ndarray:
+    """The trailing mean of a per-iteration rate over the last n iterations, weighted by how many
+    episodes ended in each (an iteration with no ended episode, rate NaN, counts for nothing)."""
+    out = np.full(len(rate), np.nan)
+    for i in range(len(rate)):
+        r, w = rate[max(0, i - n + 1):i + 1], episodes[max(0, i - n + 1):i + 1]
+        ok = np.isfinite(r) & np.isfinite(w) & (w > 0)
+        if ok.any():
+            out[i] = float(np.sum(r[ok] * w[ok]) / np.sum(w[ok]))
+    return out
+
+
+def fig_soccer_stages(run_dir: str | Path, out_dir: Path) -> Path | None:
+    """The run's soccer stages: blue's win / loss / draw rates in training and in eval, episode
+    length, and the reward per step (total and shaping). None if it has no soccer stage."""
+    run_dir = Path(run_dir)
+    stages = [s for s in curriculum_stages(run_dir) if s[2]["shared"]["scenario"] == "soccer"]
+    if not stages:
+        return None
+    # AI GENERATED (2026-11-24): a fifth panel, win rate by start type, once a stage logs it
+    by_start = any(_stage_data(d)[0] and "ep_n_normal" in _stage_data(d)[0][0]
+                   for d, _, _ in stages)
+    fig, axes = plt.subplots(5 if by_start else 4, 1, figsize=(10, 13.5 if by_start else 11),
+                             sharex=True, layout="constrained")
+    off, smooth_n = 0.0, 10
+    for k, (d, stage, cfg) in enumerate(stages):
+        train, evals, finished = _stage_data(d)
+        sh = cfg["shared"]
+        dt = sh["physics_dt"] * sh["control_k"]
+        x = off + _nan_col(train, "env_steps") / 1e3
+        ex = off + _nan_col(evals, "env_steps") / 1e3
+        end = _stage_span(off, x, stage, finished)
+        first = k == 0
+        episodes = _nan_col(train, "ep_episodes")
+        for outcome, color in OUTCOMES:
+            axes[0].plot(x, _episode_weighted_mean(_nan_col(train, f"ep_{outcome}_rate"), episodes,
+                                                   smooth_n),
+                         color=color, label=outcome if first else None)
+            axes[1].plot(ex, _nan_col(evals, f"{outcome}_rate"), color=color, linewidth=1.5,
+                         marker="o", markersize=3, label=outcome if first else None)
+        axes[2].plot(x, _trailing_mean(_nan_col(train, "ep_len_mean"), smooth_n) * dt,
+                     color=ACCENT, label=f"training, {smooth_n}-iteration mean" if first else None)
+        axes[2].plot(ex, _nan_col(evals, "len_mean") * dt, color=SERIES_2, linewidth=1.5,
+                     marker="o", markersize=3, label="eval" if first else None)
+        axes[2].hlines(sh["max_episode_steps"] * dt, off, end, color=INK_2, linestyle="--",
+                       linewidth=1)
+        axes[3].plot(x, _trailing_mean(_nan_col(train, "reward_mean_unscaled"), smooth_n),
+                     color=ACCENT, label="total" if first else None)
+        axes[3].plot(x, _trailing_mean(_nan_col(train, "reward_shaping_mean_unscaled"), smooth_n),
+                     color=SERIES_2, label="shaping" if first else None)
+        ### AI GENERATED (2026-11-24): win rate per start type (fewer episodes each: 20 iterations)
+        if by_start:
+            for st, color in START_SERIES:
+                axes[4].plot(x, _episode_weighted_mean(_nan_col(train, f"ep_win_rate_{st}"),
+                                                       _nan_col(train, f"ep_n_{st}"), 2 * smooth_n),
+                             color=color, label=START_LABELS[st] if first else None)
+        ### END AI GENERATED
+        team =f"{sh['n_blue']}v{sh['n_red']}"
+        red = (sh.get("soccer") or {}).get("red_policy", "chase") if sh["n_red"] else ""
+        done = (f"{x[-1] - off:.0f}k steps" if finished
+                else f"{x[-1] - off:.0f}k / {stage['total_steps'] / 1e3:.0f}k steps")
+        for ax in axes:
+            ax.axvline(off, color=MUTED, linewidth=0.8, linestyle=":")
+            if not finished:
+                ax.axvline(x[-1], color=MUTED, linewidth=0.8, linestyle=":")
+        axes[0].text(off, 0.98 - 0.1 * (k % 2),
+                     f" {stage['name']} ({team}{', red ' + red if red else ''}): {done}",
+                     transform=axes[0].get_xaxis_transform(), fontsize=9, va="top", color=INK_2)
+        off = end
+    axes[0].set_xlim(0, off)
+    for ax, what in ((axes[0], f"training\n(episode-weighted {smooth_n}-iteration mean)"),
+                     (axes[1], "eval (stochastic policy)")):
+        ax.set_ylim(0, 1.15)  # headroom for the stage names
+        ax.set_ylabel(f"share of episodes\n{what}")
+        ax.legend(loc="center left", fontsize=8)
+    axes[2].set_ylim(0, None)
+    axes[2].set_ylabel("episode length (s)\n(dashed: time limit)")
+    axes[2].legend(loc="best", fontsize=8)
+    axes[3].axhline(0, color=AXIS, linewidth=0.6)
+    axes[3].set_ylabel(f"reward per step, unscaled\n({smooth_n}-iteration mean)")
+    axes[3].legend(loc="best", fontsize=8)
+    ### AI GENERATED (2026-11-24)
+    if by_start:
+        axes[4].set_ylim(0, 1.05)
+        axes[4].set_ylabel(f"training win rate by start\n(episode-weighted {2 * smooth_n}-iteration "
+                           "mean)")
+        axes[4].legend(loc="lower left", fontsize=8, ncol=2)
+    axes[-1].set_xlabel("env steps in the soccer stages (thousands)")
+    ### END AI GENERATED
+    fig.suptitle(f"{run_dir.name}: soccer (blue's wins, losses and draws)", fontsize=11)
+    return _save(fig, out_dir, f"{run_dir.name}_soccer", pdf=True)
+### END AI GENERATED
+
+
 # --- Command line ---------------------------------------------------------------------
 RESULTS = Path("results")
 GOLDEN = "golden*/manifest.toml"  # under RESULTS: a plain plot.py renders every golden record
@@ -1113,7 +1223,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     help="curriculum run folder(s), e.g. "
                          "runs/curriculum_passing_3v1_pybullet_seed0: plot their "
                          "progress (<run>_progress, plus <run>_catch if they have pass practice "
-                         f"stages) into --out (default: {CURRICULUM_OUT}/) instead of a record")
+                         "stages and <run>_soccer if they have soccer stages) into --out "
+                         f"(default: {CURRICULUM_OUT}/) instead of a record")
     ### END AI GENERATED
     args = ap.parse_args(argv)
     ### AI GENERATED (2026-11-23): --curriculum moved here from a stray main() a merge left behind
@@ -1124,7 +1235,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         out = args.out or CURRICULUM_OUT
         out.mkdir(parents=True, exist_ok=True)
         for run in args.curriculum:
-            for path in (fig_curriculum(run, out), fig_catch_stages(run, out)):
+            for path in (fig_curriculum(run, out), fig_catch_stages(run, out),
+                         fig_soccer_stages(run, out)):  # AI GENERATED (2026-11-23: soccer)
                 if path is not None:
                     print(f"[plot] {path}")
         return 0
