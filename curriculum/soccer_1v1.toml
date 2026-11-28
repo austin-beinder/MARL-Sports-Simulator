@@ -6,13 +6,14 @@
 # Usage:
 #   - 2026-11-23: Created this file: the first soccer curriculum, one 1v1
 #     stage against the dribbling red, warm-started from the keep-away
-#     curriculum's free_ball actor (docs/soccer_env_plan.md §12).
-#   - 2026-11-23: Stage 2, two_v_two: 2v2, red at 2.0 m/s all the time.
-#   - 2026-11-24: Stage 2's red carrier slows to 1.5 m/s like blue's
-#     (red_carry_speed_factor 0.75): at 2.0 m/s blue stopped chasing it.
-#   - 2026-11-24: Stage 2 anneals the lr to 0 (rl.ppo.lr_decay = "linear").
-#   - 2026-11-24: Stage 2 trains mostly from kickoff layouts, blue defending
-#     or at midfield ([stage.train_start]).
+#     curriculum's free_ball actor (docs/soccer_env_plan.md §12). Stage 2,
+#     two_v_two: 2v2, red at 2.0 m/s all the time; later its red carrier slows
+#     to 1.5 m/s like blue's (red_carry_speed_factor 0.75: at 2.0 m/s blue
+#     stopped chasing it), it anneals the lr to 0 (rl.ppo.lr_decay = "linear"),
+#     and it trains mostly from kickoff layouts, blue defending or at midfield
+#     ([stage.train_start]).
+#   - 2026-11-28: Merged that PR's Usage entries into one (one entry per PR).
+#     (JC Stinson III)
 # ==============================================================================
 # Soccer 1v1 from a keep-away actor (see the docstring in runner.py for how stages work).
 #   1. dribbling_red: soccer 1v1 against a red that chases the ball and, once it has it, carries it

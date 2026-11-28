@@ -1,13 +1,17 @@
-"""
-AI CITATION
-Tool:    Claude Code (Claude Opus 5.5)
-Date:    2026-11-23
-Author:  Austin Beinder
-Usage:
-  - 2026-11-23: Generated this entire file: tests for goal.py (GoalSpec geometry, the goal's
-    body, the mouths Field opens in its walls, and the goal events).
-  - 2026-11-23: Tests for GoalSpec.dribble_waypoint. (Austin Beinder)
-"""
+# ==============================================================================
+# AI CITATION
+# Tool:    Claude Code (Claude Opus 5.5)
+# Date:    2026-11-23
+# Author:  Austin Beinder
+# Usage:
+#   - 2026-11-23: Generated this entire file: tests for goal.py (GoalSpec geometry, the goal's
+#     body, the mouths Field opens in its walls, and the goal events).
+#   - 2026-11-23: Tests for GoalSpec.dribble_waypoint. (Austin Beinder)
+#   - 2026-11-28: Moved this AI citation out of the module docstring into a # block,
+#     the team format; no behaviour change. (JC Stinson III)
+# ==============================================================================
+"""Tests for goal.py: GoalSpec geometry and dribble_waypoint, the goal's body, the
+mouths Field opens in its walls, and the goal events."""
 
 ### AI GENERATED
 import math

@@ -13,10 +13,12 @@
 #     passing it on, a dribbling red scoring through the ICD, and its loss
 #     rate against a still blue (docs/red_dribble_plan.md). (Austin Beinder)
 #   - 2026-11-24: shared.soccer.red_carry_speed_factor: validation and the
-#     adapter passing it on. (Austin Beinder)
-#   - 2026-11-24: Kickoff layouts: their rules over many seeds, the shares,
-#     mix 0 drawing like keepaway, validation, the env's start_type, win
-#     rates by start, and a training run logging them. (Austin Beinder)
+#     adapter passing it on. Kickoff layouts: their rules over many seeds, the
+#     shares, mix 0 drawing like keepaway, validation, the env's start_type,
+#     win rates by start, and a training run logging them. (Austin Beinder)
+#   - 2026-11-28: The kickoff rules test reads the near player's distance from
+#     the same array it compares with (two norm calls differed in the last
+#     bit, so == failed on some machines). (JC Stinson III)
 # ==============================================================================
 ### AI GENERATED
 """The soccer scenario, RL side (the game itself: pybulletGame/tests/soccer_env_test.py)."""
@@ -360,9 +362,11 @@ def test_kickoff_layouts_keep_their_rules(teams):
         players = np.concatenate([blue, red])
         dist = np.linalg.norm(players - ball, axis=-1)
         near = np.argmin(np.linalg.norm(team - ball, axis=-1))
-        near_d = np.linalg.norm(team[near] - ball)
+        # near_d from dist itself: a separate norm of one row can differ from it in the last bit
+        near_i = len(blue) + near if red_on else near  # near's row in players
+        near_d = dist[near_i]
         assert 0.8 * st.near_ball_dist - 1e-9 <= near_d <= 1.2 * st.near_ball_dist + 1e-9
-        assert near_d == dist.min() and np.sum(dist == near_d) == 1  # the nearest, alone
+        assert np.argmin(dist) == near_i and np.sum(dist == near_d) == 1  # the nearest, alone
         assert dist.min() > s.possession_radius  # loose
         if len(opponents):
             assert np.linalg.norm(opponents - ball, axis=-1).min() >= st.opponent_ball_dist

@@ -1,19 +1,21 @@
-"""
-AI CITATION
-Tool:    Claude Code (Claude Opus 5.5)
-Date:    2026-11-23
-Author:  Austin Beinder
-Usage:
-  - 2026-11-23: Generated this entire file from docs/goal_plan.md: GoalSpec, GoalEvent, Goal
-    and standard_goals, plus the GUI demo. Design decisions (a mouth in the wall, any ball in
-    counts for the team that doesn't defend the goal, players may walk into the pocket, the
-    2.0 m default width) by Austin Beinder. The scorer is Ball.last_holder (added to ball.py the
-    same day), so a kick before any update still has its kicker.
-  - 2026-11-23: GoalSpec.dribble_waypoint, where a ball carrier heads to score in this goal; the
-    one dribble rule red's in-game policy and blue's scripted baseline share
-    (docs/red_dribble_plan.md). (Austin Beinder)
-
-A goal for the field: a mouth in one of the field walls with a pocket behind it. Pong-like:
+# ==============================================================================
+# AI CITATION
+# Tool:    Claude Code (Claude Opus 5.5)
+# Date:    2026-11-23
+# Author:  Austin Beinder
+# Usage:
+#   - 2026-11-23: Generated this entire file from docs/goal_plan.md: GoalSpec, GoalEvent, Goal
+#     and standard_goals, plus the GUI demo. Design decisions (a mouth in the wall, any ball in
+#     counts for the team that doesn't defend the goal, players may walk into the pocket, the
+#     2.0 m default width) by Austin Beinder. The scorer is Ball.last_holder (added to ball.py the
+#     same day), so a kick before any update still has its kicker.
+#   - 2026-11-23: GoalSpec.dribble_waypoint, where a ball carrier heads to score in this goal; the
+#     one dribble rule red's in-game policy and blue's scripted baseline share
+#     (docs/red_dribble_plan.md). (Austin Beinder)
+#   - 2026-11-28: Moved this AI citation out of the module docstring into a # block,
+#     the team format; no behaviour change. (JC Stinson III)
+# ==============================================================================
+"""A goal for the field: a mouth in one of the field walls with a pocket behind it. Pong-like:
 whenever the whole ball gets over the goal line between the posts, the goal reports a GoalEvent.
 
 Any ball in a goal is a point for the team that doesn't defend it, however it got there: kicked,

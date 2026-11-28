@@ -25,10 +25,13 @@
 #     call head's own advantage. Pylint cleanup: wrapped lines over 100
 #     characters and set _reward_memory in __init__
 #     (attribute-defined-outside-init); no behaviour change. (Austin Beinder)
+#   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
+#     oldest first; no behaviour change.
 #   - 2026-11-23: EpisodeRecord.outcome (soccer: win, loss or draw).
 #     (Austin Beinder)
 #   - 2026-11-24: A soccer kickoff layout's start type comes from reset's info.
 #     (Austin Beinder)
+#   - 2026-11-28: Put back the 11-25 entry, which a merge had dropped.
 # ==============================================================================
 """Rollout collection: step the env with the current policy and fill the buffer.
 

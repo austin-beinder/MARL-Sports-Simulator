@@ -1,18 +1,23 @@
-"""
-AI CITATION
-Tool:    Claude Code (Claude Opus 5.5)
-Date:    2026-11-23
-Author:  Austin Beinder
-Usage:
-  - 2026-11-23: Generated this entire file: tests for soccer_env.py (goals end the game, red
-    possession doesn't, the chasing red, time-outs, team sizes, separate simulations) and for
-    Ball.goal_lanes.
-  - 2026-11-23: Tests for red_policy = "dribble" (red carries the ball into blue's goal, from the
-    middle and from near a sideline; other reds chase their own carrier; a loose ball is still
-    chased; unknown policies raise). (Austin Beinder)
-  - 2026-11-24: Tests for red_carry_speed_multiplier (a red carrier's speed; a red without the
-    ball keeps full speed). (Austin Beinder)
-"""
+# ==============================================================================
+# AI CITATION
+# Tool:    Claude Code (Claude Opus 5.5)
+# Date:    2026-11-23
+# Author:  Austin Beinder
+# Usage:
+#   - 2026-11-23: Generated this entire file: tests for soccer_env.py (goals end the game, red
+#     possession doesn't, the chasing red, time-outs, team sizes, separate simulations) and for
+#     Ball.goal_lanes.
+#   - 2026-11-23: Tests for red_policy = "dribble" (red carries the ball into blue's goal, from the
+#     middle and from near a sideline; other reds chase their own carrier; a loose ball is still
+#     chased; unknown policies raise). (Austin Beinder)
+#   - 2026-11-24: Tests for red_carry_speed_multiplier (a red carrier's speed; a red without the
+#     ball keeps full speed). (Austin Beinder)
+#   - 2026-11-28: Moved this AI citation out of the module docstring into a # block,
+#     the team format; no behaviour change. (JC Stinson III)
+# ==============================================================================
+"""Tests for soccer_env.py (goals end the game, red possession doesn't, the chasing
+and the dribbling red, red_carry_speed_multiplier, time-outs, team sizes, separate
+simulations) and for Ball.goal_lanes."""
 
 ### AI GENERATED
 import os

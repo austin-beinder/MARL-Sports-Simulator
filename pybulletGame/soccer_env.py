@@ -1,21 +1,23 @@
-"""
-AI CITATION
-Tool:    Claude Code (Claude Opus 5.5)
-Date:    2026-11-23
-Author:  Austin Beinder
-Usage:
-  - 2026-11-23: Generated this entire file from docs/soccer_env_plan.md: SoccerConfig, SoccerEnv
-    and the joystick demo. Modelled on keep_away_env.py (whose static helpers it reuses), with
-    the goals from goal.py. Design decisions (red possession isn't terminal, the first goal ends
-    the game, red just goes to the ball, blue attacks east) by Austin Beinder.
-  - 2026-11-23: SoccerConfig.red_policy: "chase" (as before) or "dribble", where a red with the
-    ball carries it into blue's goal (GoalSpec.dribble_waypoint) and every other red keeps
-    chasing the ball. The joystick demo takes --red-policy. From docs/red_dribble_plan.md;
-    decisions by Austin Beinder.
-  - 2026-11-24: SoccerConfig.red_carry_speed_multiplier: a red holding the ball moves at
-    red_max_speed x this (1.0 by default, as before). Decision by Austin Beinder.
-
-The "gym" layer for soccer. Like keep_away_env.KeepAwayEnv, it owns its own pybullet simulation
+# ==============================================================================
+# AI CITATION
+# Tool:    Claude Code (Claude Opus 5.5)
+# Date:    2026-11-23
+# Author:  Austin Beinder
+# Usage:
+#   - 2026-11-23: Generated this entire file from docs/soccer_env_plan.md: SoccerConfig, SoccerEnv
+#     and the joystick demo. Modelled on keep_away_env.py (whose static helpers it reuses), with
+#     the goals from goal.py. Design decisions (red possession isn't terminal, the first goal ends
+#     the game, red just goes to the ball, blue attacks east) by Austin Beinder.
+#   - 2026-11-23: SoccerConfig.red_policy: "chase" (as before) or "dribble", where a red with the
+#     ball carries it into blue's goal (GoalSpec.dribble_waypoint) and every other red keeps
+#     chasing the ball. The joystick demo takes --red-policy. From docs/red_dribble_plan.md;
+#     decisions by Austin Beinder.
+#   - 2026-11-24: SoccerConfig.red_carry_speed_multiplier: a red holding the ball moves at
+#     red_max_speed x this (1.0 by default, as before). Decision by Austin Beinder.
+#   - 2026-11-28: Moved this AI citation out of the module docstring into a # block,
+#     the team format; no behaviour change. (JC Stinson III)
+# ==============================================================================
+"""The "gym" layer for soccer. Like keep_away_env.KeepAwayEnv, it owns its own pybullet simulation
 and is the only thing the RL code needs to talk to:
 - reset() builds the field with a goal at each end, the players and the ball.
 - step(action, kicks) routes the RL action to the blue players, moves the fixed-policy red players,
