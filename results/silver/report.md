@@ -1,6 +1,6 @@
 ```
 Regression check: 10 cases x seeds [90, 91] vs results/silver
-Run: 2026-11-28 at commit 9422a25 + uncommitted changes
+Run: 2026-11-28 at commit a67979e + uncommitted changes
 Comparison: exact
 
 IDENTICAL  keepaway_1v1_mock

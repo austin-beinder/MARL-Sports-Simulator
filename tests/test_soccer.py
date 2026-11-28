@@ -19,6 +19,8 @@
 #   - 2026-11-28: The kickoff rules test reads the near player's distance from
 #     the same array it compares with (two norm calls differed in the last
 #     bit, so == failed on some machines). (JC Stinson III)
+#   - 2026-11-28: ball_potential takes (s, cfg) and reads soccer from the
+#     config (the generic pbrs() term builder, backlog task 18). (JC Stinson III)
 # ==============================================================================
 ### AI GENERATED
 """The soccer scenario, RL side (the game itself: pybulletGame/tests/soccer_env_test.py)."""
@@ -187,9 +189,10 @@ def test_pbrs_ball_to_goal_telescopes():
 
 def test_ball_acquisition_counts_a_red_held_ball_only_in_soccer():
     red_holds = state((3.0, 3.0), red_holds=True)
-    assert ball_potential(red_holds) == 0.0  # keep-away: anyone holding -> 0
-    assert ball_potential(red_holds, red_held_counts=True) == pytest.approx(-math.dist((0, 0), (3, 3)))
-    assert ball_potential(state((0, 0), blue_holds=True), red_held_counts=True) == 0.0
+    keepaway = config_from_dict({})
+    assert ball_potential(red_holds, keepaway) == 0.0  # keep-away: anyone holding -> 0
+    assert ball_potential(red_holds, soccer()) == pytest.approx(-math.dist((0, 0), (3, 3)))
+    assert ball_potential(state((0, 0), blue_holds=True), soccer()) == 0.0
 
 
 def test_memory_keeps_score_only_in_soccer():

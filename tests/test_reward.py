@@ -12,13 +12,16 @@
 #     possession), the base/shaping split, and telescoping over mock episodes.
 #   - 2026-11-25: Citation cleanup (backlog task 9): dropped the Prompt summary
 #     and Human review lines; added the module docstring; no behaviour change.
+#   - 2026-11-28: The generic pbrs() term builder (backlog task 18): it sums its
+#     potentials, zeroes Phi(s') at an effective terminal, needs at least one
+#     potential and names its term; ball_potential takes (s, cfg).
 # ==============================================================================
 """Tests for the reward module (marl/rl/reward.py).
 
 The term registry, the (1 - gamma) scaling (a survival return is 1 - gamma^L), goto_target
-reading s_next, deferred and unknown terms, the effective_terminal truth table, and the
-pbrs_ball_acquisition potential at every boundary case, including its telescoping over mock
-episodes.
+reading s_next, deferred and unknown terms, the effective_terminal truth table, the generic
+``pbrs`` term builder, and the pbrs_ball_acquisition potential at every boundary case, including
+its telescoping over mock episodes.
 """
 
 import dataclasses
@@ -34,7 +37,7 @@ from marl.common.config import (
     config_from_dict,
 )
 from marl.envs.mock_env import MockEnv
-from marl.rl.reward import BASE_TERMS, SHAPING_TERMS, RewardModule, ball_potential, effective_terminal
+from marl.rl.reward import BASE_TERMS, SHAPING_TERMS, RewardModule, ball_potential, effective_terminal, pbrs
 
 GOTO = {"shared": {"scenario": "goto_target", "n_red": 0}, "rl": {"reward": {"base": "goto_target"}}}
 
@@ -151,13 +154,56 @@ CLOSER = ka(blue=[(4.9, 0.0)], ball=(0.0, 0.0), red=[(-5.91, 0.0)])  # one full-
 
 def test_ball_potential_is_minus_the_closest_blue_distance_while_loose():
     s = ka(blue=[(3.0, 0.0), (0.0, 4.0)], ball=(0.0, 0.0), red=[(5.0, 5.0)])
-    assert ball_potential(s) == pytest.approx(-3.0)  # the closest blue only (a team potential)
+    assert ball_potential(s, pbrs_cfg()) == pytest.approx(-3.0)  # the closest blue only (a team potential)
 
 
 @pytest.mark.parametrize("holder", [("blue", 1), ("red", 0)])
 def test_ball_potential_is_zero_while_anyone_holds_the_ball(holder):
     s = ka(blue=[(3.0, 0.0), (0.0, 4.0)], ball=(0.0, 4.0), red=[(5.0, 5.0)], holder=holder)
-    assert ball_potential(s) == 0.0
+    assert ball_potential(s, pbrs_cfg()) == 0.0
+
+
+# --- pbrs(): the generic term builder, Phi = the sum of its potentials ----------------------
+def phi_x(s, _cfg):
+    return -s["ball"]["pos"][0]
+
+
+def phi_y(s, _cfg):
+    return 2.0 * s["ball"]["pos"][1]
+
+
+BALL_AT_1_2 = ka(blue=[(0.0, 0.0)], ball=(1.0, 2.0))  # phi_x = -1, phi_y = 4
+BALL_AT_3_5 = ka(blue=[(0.0, 0.0)], ball=(3.0, 5.0))  # phi_x = -3, phi_y = 10
+
+
+def test_pbrs_sums_its_potentials():
+    cfg = pbrs_cfg()
+    g = cfg.gamma
+    both = pbrs(phi_x, phi_y)(BALL_AT_1_2, {}, BALL_AT_3_5, False, False, {}, cfg)
+    assert both == pytest.approx(g * (-3.0 + 10.0) - (-1.0 + 4.0))
+    # the same as two separate terms: PBRS is linear in Phi
+    apart = sum(pbrs(p)(BALL_AT_1_2, {}, BALL_AT_3_5, False, False, {}, cfg) for p in (phi_x, phi_y))
+    assert both == pytest.approx(apart)
+
+
+def test_pbrs_zeroes_phi_next_only_at_an_effective_terminal():
+    cfg = pbrs_cfg()
+    term = pbrs(phi_x, phi_y)
+    assert term(BALL_AT_1_2, {}, BALL_AT_3_5, True, False, {}, cfg) == pytest.approx(-(-1.0 + 4.0))
+    # a time-out that isn't an effective terminal bootstraps on the real Phi(s') (#15)
+    assert term(BALL_AT_1_2, {}, BALL_AT_3_5, False, True, {}, cfg) == pytest.approx(
+        cfg.gamma * 7.0 - 3.0)
+
+
+def test_pbrs_needs_a_potential():
+    with pytest.raises(ValueError, match="potential"):
+        pbrs()
+
+
+def test_pbrs_terms_are_named_after_their_potentials():
+    assert pbrs(phi_x, phi_y).__name__ == "pbrs(phi_x, phi_y)"  # readable in tracebacks
+    assert SHAPING_TERMS["pbrs_ball_acquisition"].__name__ == "pbrs(ball_potential)"
+    assert SHAPING_TERMS["pbrs_ball_to_goal"].__name__ == "pbrs(goal_potential)"
 
 
 def test_pbrs_is_gamma_phi_next_minus_phi():
@@ -231,15 +277,16 @@ def test_pbrs_telescopes_over_mock_episodes(policy):
             s_next, terminated, truncated, info = env.step(actions)
             eff = effective_terminal(terminated, truncated, cfg.rl.horizon_mode)
             total += g**t * term(s, actions, s_next, eff, truncated, info, cfg)
-            if ball_potential(s) < 0 and ball_potential(s_next) == 0 and not terminated:
+            if ball_potential(s, cfg) < 0 and ball_potential(s_next, cfg) == 0 and not terminated:
                 seen.add("pickup")
             s, t = s_next, t + 1
             if terminated or truncated:
                 break
         seen.add("terminated" if terminated else "truncated")
-        if truncated and ball_potential(s) < 0:
+        if truncated and ball_potential(s, cfg) < 0:
             seen.add("truncated_loose")
-        assert total == pytest.approx(g**t * (0.0 if eff else ball_potential(s)) - ball_potential(s0), abs=1e-9)
+        phi_end = 0.0 if eff else ball_potential(s, cfg)
+        assert total == pytest.approx(g**t * phi_end - ball_potential(s0, cfg), abs=1e-9)
     # Coverage: random loses races (red captures) and times out with the ball loose; flee
     # wins races (pickups) and survives to the time limit.
     assert {"random": {"terminated", "truncated_loose"}, "flee": {"pickup", "truncated"}}[policy] <= seen
