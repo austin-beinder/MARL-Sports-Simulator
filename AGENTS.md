@@ -35,7 +35,8 @@ Usage:
     plot_team_size.py. (JC Stinson III)
   - 2026-11-28: Repaired the soccer merges: two lost lines back
     (soccer_1v1.toml in Layout, its runner command) and four repeated lines
-    or phrases removed. (JC Stinson III)
+    or phrases removed. Layout: the reporting modules' own row,
+    marl/reporting/. (JC Stinson III)
 -->
 
 # AGENTS.md
@@ -59,7 +60,8 @@ built in the PyBullet env only (`rl.kick_enabled = true`, which needs
 | `marl/common/` | Config schema + TOML loading (`config.py`), spawn sampling (`spawn.py`). Torch-free. |
 | `marl/envs/` | `make_env` selector, `MockEnv` (pure-numpy ICD env), `PyBulletEnv` (ICD adapter around `KeepAwayEnv`), `PyBulletSoccerEnv` (its subclass around `SoccerEnv`) |
 | `marl/rl/` | PPO: networks, rollout, buffer, GAE, rewards, observations, training loop, evaluation, checkpoints, CSV logging |
-| `marl/` (top level) | `baselines.py` (random/still/flee/oracle), `calibrate.py`, `watch.py`; reporting: `results.py` (reads runs), `plots.py` (figures), `manifest.py` + `record.py` (results records), `regression.py` (the silver regression harness) |
+| `marl/` (top level) | `baselines.py` (random/still/flee/oracle), `calibrate.py`, `watch.py` |
+| `marl/reporting/` | `results.py` (reads runs), `plots.py` (figures), `manifest.py` + `record.py` (results records), `regression.py` (the silver regression harness) |
 | `curriculum/` | Curriculum training: `runner.py` (everything) and curriculum TOMLs such as `keepaway_1v1.toml`, `soccer_1v1.toml` |
 | `scripts/` | Thin CLI wrappers: `train.py`, `evaluate.py`, `watch.py`, `calibrate.py`, `plot.py`, `freeze.py` (freeze a results record), `regress.py` (regression check), `plot_episode_length.py`, `plot_team_size.py` (ad-hoc team-size figures for a record; see `scripts/README.md`), `queue_runs.py` (a restartable queue of `train.py` jobs, a few at a time) |
 | `configs/` | Experiment configs: `keepaway_1v1.toml` (+ `_pbrs`), `goto_target.toml`, `soccer_1v0.toml`, `soccer_1v1.toml`, `claim_ball.toml`, `pass_practice_moving.toml` |

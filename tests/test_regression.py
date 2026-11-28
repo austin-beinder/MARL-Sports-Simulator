@@ -21,8 +21,10 @@
 #   - 2026-11-25: Citation cleanup (backlog task 9): dropped the Prompt summary
 #     and Human review lines; one Usage entry per PR, oldest first; added the
 #     module docstring; no behaviour change.
+#   - 2026-11-28: Imports from marl.reporting (the reporting modules moved
+#     there); no behaviour change.
 # ==============================================================================
-"""Tests for the regression harness (marl/regression.py, scripts/regress.py).
+"""Tests for the regression harness (marl/reporting/regression.py, scripts/regress.py).
 
 The suite loader (strict validation, the reserved seed schema, case and run naming), the
 comparison (CSV, config.json and weight-fingerprint diffs, tolerances, the per-case roll-up),
@@ -38,12 +40,12 @@ import pytest
 import torch
 
 from marl.common.config import config_from_dict
-from marl.regression import (
+from marl.reporting.regression import (
     CHANGED, IDENTICAL, NEW, NOTE, SCHEMA, Case, Tolerance, case_files, compare_case, compare_csv,
     compare_fingerprint, compare_json, default_parallel_runs, environment_diffs, environment_stamp, format_report,
     freeze_silver, load_suite, run_suite, select_cases, stale_entries, uncovered_configs, weights_fingerprint,
 )
-from marl.regression import main as regress_main
+from marl.reporting.regression import main as regress_main
 from marl.rl.checkpoint import save_checkpoint
 from marl.rl.networks import seeded_networks
 from marl.rl.ppo import PPOUpdater

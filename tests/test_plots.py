@@ -31,8 +31,10 @@
 #     task 16).
 #   - 2026-11-23: The soccer curriculum figure (<run>_soccer) and its
 #     episode-weighted win / loss / draw mean. (Austin Beinder)
+#   - 2026-11-28: Imports from marl.reporting (the reporting modules moved
+#     there); no behaviour change.
 # ==============================================================================
-"""Tests for the figures (marl/plots.py), on synthetic run directories.
+"""Tests for the figures (marl/reporting/plots.py), on synthetic run directories.
 
 Every figure kind renders from a manifest (PNG only, with its table view), missing tables skip
 their figures, up to 9 arms and mixed schedules share a figure, colors follow the arm label, the
@@ -51,8 +53,8 @@ import numpy as np
 import pytest
 
 from marl.common.config import config_to_dict, load_config
-from marl.manifest import load_manifest
-from marl.plots import (
+from marl.reporting.manifest import load_manifest
+from marl.reporting.plots import (
     CONTEXT,
     PALETTE,
     Series,

@@ -15,8 +15,10 @@
 #     module docstring; no behaviour change.
 #   - 2026-11-27: A plain plot.py renders every results/golden*/ record, each
 #     to its own folder, and --out then needs --manifest (backlog task 16).
+#   - 2026-11-28: Imports from marl.reporting (the reporting modules moved
+#     there); no behaviour change.
 # ==============================================================================
-"""Tests for the plotting command line (scripts/plot.py -> marl.plots.main).
+"""Tests for the plotting command line (scripts/plot.py -> marl.reporting.plots.main).
 
 Ad-hoc --arm plots and their default kinds per scenario, the --overwrite guard and its
 record-render exemption, the eval-mismatch and unfrozen-input warnings, and that a record render
@@ -27,9 +29,9 @@ import json
 
 import pytest
 
-from marl.plots import main
+from marl.reporting.plots import main
 from tests.test_plots import fake_run, fake_table
-from marl.results import table_path_for
+from marl.reporting.results import table_path_for
 
 
 def with_config(run_dir, scenario="keepaway", eval_seed=7):

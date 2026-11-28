@@ -9,8 +9,10 @@
 #     for backlog task 2, step 2.
 #   - 2026-11-25: Citation cleanup (backlog task 9): dropped the Prompt summary
 #     and Human review lines; added the module docstring; no behaviour change.
+#   - 2026-11-28: Imports from marl.reporting (the reporting modules moved
+#     there); no behaviour change.
 # ==============================================================================
-"""Tests for the results-record manifest loader (marl/manifest.py).
+"""Tests for the results-record manifest loader (marl/reporting/manifest.py).
 
 Strict validation of the TOML schema, paths relative to the manifest's folder, and which inputs
 count as frozen (inside the record) or unfrozen (still read from runs/).
@@ -21,7 +23,7 @@ from pathlib import Path
 
 import pytest
 
-from marl.manifest import MAX_ARMS, load_manifest
+from marl.reporting.manifest import MAX_ARMS, load_manifest
 
 FULL = """
 name        = "golden"

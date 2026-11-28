@@ -59,12 +59,15 @@
 #     and reward per step; later a fifth panel, the training win rate per
 #     start type, once a stage logs it (kickoff layouts). (Austin Beinder)
 #   - 2026-11-28: Removed a repeated 11-23 entry (the merge-fix one, kept
-#     above) left by the soccer merges; merged #53's entries into one.
+#     above) left by the soccer merges; merged #53's entries into one. Moved
+#     from marl/ into the marl/reporting/ package with the other reporting
+#     modules (Austin's #38 review); imports and comments updated; no
+#     behaviour change.
 # ==============================================================================
 """Report figures. Reads only CSVs that training, ``scripts/evaluate.py`` and
 ``scripts/calibrate.py`` already wrote, so making figures never re-runs anything.
 
-What to draw comes from a manifest (``marl/manifest.py``): each ``[[figure]]`` has a
+What to draw comes from a manifest (``marl/reporting/manifest.py``): each ``[[figure]]`` has a
 ``kind`` and its arms (or sweep points). The builders (``fig_*``) take loaded data and
 return a matplotlib figure; ``render_figure`` loads a figure's inputs and builds it;
 ``render_manifest`` saves every figure as PNG plus the ``results_tables.md`` table view.
@@ -108,8 +111,8 @@ from matplotlib.patches import Patch  # noqa: E402
 from matplotlib.patheffects import withStroke  # noqa: E402
 
 from marl.common.config import config_from_dict, load_config  # noqa: E402
-from marl.manifest import ARM_KINDS, FigureSpec, Manifest, PointSpec, ad_hoc_manifest, load_manifest  # noqa: E402
-from marl.results import (  # noqa: E402,F401 (re-exported: callers import these from marl.plots)
+from marl.reporting.manifest import ARM_KINDS, FigureSpec, Manifest, PointSpec, ad_hoc_manifest, load_manifest  # noqa: E402
+from marl.reporting.results import (  # noqa: E402,F401 (re-exported: callers import these from marl.reporting.plots)
     EVAL_METRICS,
     TRAIN_METRICS,
     Arm,

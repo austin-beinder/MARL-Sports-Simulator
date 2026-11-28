@@ -11,6 +11,8 @@
 #     script from plot.py; no behaviour change.
 #   - 2026-11-27: Docstring examples use golden_1v1_initial, the renamed golden
 #     record (backlog task 16).
+#   - 2026-11-28: Imports from marl.reporting (the reporting modules moved
+#     there); no behaviour change.
 # ==============================================================================
 """Freeze a results record. Run from the repo root with the venv active:
 
@@ -34,7 +36,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # make `marl` importable
 
-from marl.record import main  # noqa: E402
+from marl.reporting.record import main  # noqa: E402
 
 if __name__ == "__main__":
     sys.exit(main())

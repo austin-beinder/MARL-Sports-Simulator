@@ -10,6 +10,8 @@
 #     run_dirs and eval_mismatch are new.
 #   - 2026-11-25: Citation cleanup (backlog task 9): dropped the Prompt summary
 #     and Human review lines; no behaviour change.
+#   - 2026-11-28: Moved from marl/ into the marl/reporting/ package with the
+#     other reporting modules (Austin's #38 review), unchanged.
 # ==============================================================================
 """Loading finished runs for figures and records. Reads only what training and
 ``scripts/evaluate.py`` wrote (``train.csv``, ``eval.csv``, ``config.json``,

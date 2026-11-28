@@ -10,6 +10,8 @@
 #   - 2026-11-13: Docstring: the --curriculum option. (Austin Beinder)
 #   - 2026-11-27: Docstring: a plain plot.py renders every golden record
 #     (backlog task 16). (JC Stinson III)
+#   - 2026-11-28: Imports from marl.reporting (the reporting modules moved
+#     there); no behaviour change.
 # ==============================================================================
 """Make figures from finished runs. Run from the repo root with the venv active.
 
@@ -42,7 +44,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # make `marl` importable
 
-from marl.plots import main  # noqa: E402
+from marl.reporting.plots import main  # noqa: E402
 
 if __name__ == "__main__":
     sys.exit(main())

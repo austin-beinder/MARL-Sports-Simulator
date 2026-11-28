@@ -23,6 +23,9 @@
 #   - 2026-11-25: Citation cleanup (backlog task 9): dropped the Prompt summary
 #     and Human review lines; one Usage entry per PR, oldest first; a blank line
 #     after each block in _suite and main; no behaviour change.
+#   - 2026-11-28: Moved from marl/ into the marl/reporting/ package with the
+#     other reporting modules (Austin's #38 review); imports and the
+#     repo-root path updated; no behaviour change.
 # ==============================================================================
 """The regression harness: the silver record (``results/silver/``).
 
@@ -72,9 +75,9 @@ from pathlib import Path
 from typing import Any
 
 from marl.common.config import OPTIONS, Config, config_from_dict, load_config, with_overrides
-from marl.manifest import _keys, _str  # the same small validators (and error wording) as manifests
+from marl.reporting.manifest import _keys, _str  # the same small validators (and error wording) as manifests
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[2]  # marl/reporting/ -> the repo
 SEED_RANGE = range(90, 100)  # the testing seeds (the student's schema, 2026-11-01)
 BUDGET_KEYS = ("total_steps", "eval_every", "eval_episodes")  # run.* keys each case overrides
 ENVS = tuple(sorted(OPTIONS["env"][0]))
@@ -481,7 +484,7 @@ def freeze_silver(suite: Suite, new_root: Path, *, reason: str, today: str | Non
     if missing:
         raise ValueError(f"not freezing: missing from {new_root}: {missing}")
     if commit is None:
-        from marl.record import git_revision  # marl.record imports matplotlib (via marl.plots)
+        from marl.reporting.record import git_revision  # marl.reporting.record imports matplotlib (via its plots)
 
         commit = git_revision()
     today = today or datetime.date.today().isoformat()
@@ -700,7 +703,7 @@ def main(argv: Sequence[str] | None = None, *, repo_root: Path = REPO, runner: R
     # The tracked report is evidence for reviewers: which commit was checked and when. The report
     # itself doesn't count as an uncommitted change (every run rewrites it).
     tracked = record / REPORT
-    from marl.record import git_revision  # marl.record imports matplotlib (via marl.plots)
+    from marl.reporting.record import git_revision  # marl.reporting.record imports matplotlib (via its plots)
 
     revision = git_revision(ignore=[f"{shown}/{REPORT}"], cwd=repo_root)
     today = datetime.date.today().isoformat()
