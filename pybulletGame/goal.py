@@ -13,7 +13,8 @@
 #     one dribble rule red's in-game policy and blue's scripted baseline share
 #     (docs/red_dribble_plan.md). (Austin Beinder)
 #   - 2026-11-28: Moved this AI citation out of the module docstring into a # block,
-#     the team format; no behaviour change. (JC Stinson III)
+#     the team format; a comment says why GoalSpec's size check is written
+#     not > 0 (it rejects NaN); no behaviour change. (JC Stinson III)
 # ==============================================================================
 """A goal for the field: a mouth in one of the field walls with a pocket behind it. Pong-like:
 whenever the whole ball gets over the goal line between the posts, the goal reports a GoalEvent.
@@ -106,7 +107,8 @@ class GoalSpec:
         if not math.isclose(math.hypot(*self.normal), 1.0, abs_tol=1e-6):
             raise ValueError(f"normal must be a unit vector, got {self.normal}")
         for name in ("width", "depth", "height"):
-            if not getattr(self, name) > 0:
+            # not > 0, not <= 0: a NaN fails > 0 too, so it is rejected
+            if not getattr(self, name) > 0:  # pylint: disable=unnecessary-negation
                 raise ValueError(f"{name} must be > 0, got {getattr(self, name)}")
 
     @property

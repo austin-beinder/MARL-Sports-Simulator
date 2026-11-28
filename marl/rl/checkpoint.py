@@ -23,6 +23,9 @@
 #     behaviour change.
 #   - 2026-11-23: warm_start maps the soccer goals block too, so a keep-away
 #     actor warm-starts into soccer. (Austin Beinder)
+#   - 2026-11-28: Pylint (backlog task 13): the two config imports a merge had
+#     left (both naming Config and config_to_dict) merged into one; no
+#     behaviour change.
 # ==============================================================================
 """Checkpoints (#23): actor + critic weights, optimizer states, progress counters
 and the resolved config, so a checkpoint is self-describing (``load_actor`` can
@@ -60,8 +63,7 @@ from typing import Any
 import numpy as np  # AI GENERATED
 import torch
 
-from marl.common.config import Config, config_to_dict, saved_config_from_dict
-from marl.common.config import Config, config_from_dict, config_to_dict
+from marl.common.config import Config, config_from_dict, config_to_dict, saved_config_from_dict
 
 from marl.rl.networks import Actor, Critic, build_networks
 from marl.rl.obs import goal_obs_for, obs_blocks  # AI GENERATED (goal_obs_for 2026-11-23)
