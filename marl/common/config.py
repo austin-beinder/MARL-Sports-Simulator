@@ -36,9 +36,6 @@
 #     rl.reward.return_pass_factor (pass rotation); rl.call_enabled. Pylint
 #     cleanup: wrapped lines over 100 characters; no behaviour change.
 #     (Austin Beinder)
-#   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
-#     oldest first; folded the function-level citations into this header; no
-#     behaviour change.
 #   - 2026-11-23: The soccer scenario (PyBullet only), its goal base reward,
 #     the pbrs_ball_to_goal shaping term and the [shared.soccer] table (goal
 #     size), from docs/soccer_env_plan.md. (Austin Beinder)
@@ -51,6 +48,10 @@
 #   - 2026-11-24: The soccer kickoff layout start options (soccer_start_mix,
 #     ball_spot_weights, red_ball_share, near_ball_dist, opponent_ball_dist,
 #     upfield_share). (Austin Beinder)
+#   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
+#     oldest first; folded the function-level citations into this header; no
+#     behaviour change.
+#   - 2026-11-28: Usage entries put in date order; no behaviour change.
 # ==============================================================================
 """Configuration schema, TOML loading and validation.
 

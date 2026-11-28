@@ -21,6 +21,8 @@
 #     stage is left out; no catch figure without pass practice stages). Pylint
 #     cleanup: wrapped lines over 100 characters and dropped an unused capsys
 #     fixture argument; no behaviour change. (Austin Beinder)
+#   - 2026-11-23: The soccer curriculum figure (<run>_soccer) and its
+#     episode-weighted win / loss / draw mean. (Austin Beinder)
 #   - 2026-11-25: Unused unpacked values replaced with _ (pylint cleanup,
 #     backlog task 13). Citation cleanup (backlog task 9): one Usage entry per
 #     PR, oldest first; added the module docstring; no behaviour change.
@@ -29,10 +31,9 @@
 #     since labels no longer leave the axes; the close-pair test checks the
 #     split by position, since 3+ ends now center their labels first (backlog
 #     task 16).
-#   - 2026-11-23: The soccer curriculum figure (<run>_soccer) and its
-#     episode-weighted win / loss / draw mean. (Austin Beinder)
 #   - 2026-11-28: Imports from marl.reporting (the reporting modules moved
 #     there); no behaviour change.
+#     Usage entries put in date order.
 # ==============================================================================
 """Tests for the figures (marl/reporting/plots.py), on synthetic run directories.
 

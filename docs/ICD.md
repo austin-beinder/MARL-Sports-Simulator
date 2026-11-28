@@ -36,9 +36,6 @@ Usage:
   2026-11-10: §9: optional RL-side pass rules: a catch paid by its length,
     and a minimum pass distance.
   2026-11-11: §9: the catch_start_mix reset option (keepaway).
-  2026-11-24: §8, §9: soccer kickoff layouts (the soccer_start_mix reset option
-    and its options); reset's info names a kickoff layout's start_type. Decisions
-    by Austin Beinder.
   2026-11-11: §9: pass_practice_moving runs to the time limit (no one-kick
     limit); the RL side pays each catch when it happens.
   2026-11-13: §5: s["ball"]["passer"], the blue who passed the ball to its
@@ -52,6 +49,11 @@ Usage:
     Decisions by Austin Beinder (docs/soccer_env_plan.md).
   2026-11-23: §9, §10: soccer.red_policy ("chase" or "dribble"). Decisions
     by Austin Beinder (docs/red_dribble_plan.md).
+  2026-11-24: §8, §9: soccer kickoff layouts (the soccer_start_mix reset option
+    and its options); reset's info names a kickoff layout's start_type. Decisions
+    by Austin Beinder.
+  2026-11-28: Usage entries put in date order (an 11-24 entry sat among
+    the 11-11 ones).
 -->
 
 # Gym ↔ RL Layer Interface Control Document (ICD)

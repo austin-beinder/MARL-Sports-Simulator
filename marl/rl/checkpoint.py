@@ -18,14 +18,15 @@
 #     players' columns at the fresh network's init instead of zero. Pylint
 #     cleanup: wrapped lines over 100 characters; no behaviour change.
 #     (Austin Beinder)
+#   - 2026-11-23: warm_start maps the soccer goals block too, so a keep-away
+#     actor warm-starts into soccer. (Austin Beinder)
 #   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
 #     oldest first; folded the function-level citations into this header; no
 #     behaviour change.
-#   - 2026-11-23: warm_start maps the soccer goals block too, so a keep-away
-#     actor warm-starts into soccer. (Austin Beinder)
 #   - 2026-11-28: Pylint (backlog task 13): the two config imports a merge had
 #     left (both naming Config and config_to_dict) merged into one; no
 #     behaviour change.
+#     Usage entries put in date order.
 # ==============================================================================
 """Checkpoints (#23): actor + critic weights, optimizer states, progress counters
 and the resolved config, so a checkpoint is self-describing (``load_actor`` can

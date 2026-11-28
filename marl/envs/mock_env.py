@@ -21,11 +21,12 @@
 #     red, terminated when a blue picks it up. Pylint cleanup: wrapped lines
 #     over 100 characters and set _calls in __init__
 #     (attribute-defined-outside-init); no behaviour change. (Austin Beinder)
+#   - 2026-11-23: Refuses the soccer scenario (no goals). (Austin Beinder)
 #   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
 #     oldest first; no behaviour change.
-#   - 2026-11-23: Refuses the soccer scenario (no goals). (Austin Beinder)
 #   - 2026-11-28: Repaired this header after the soccer merges (the older
 #     entries had come back above the first one, in their pre-11-25 form).
+#     Usage entries put in date order.
 # ==============================================================================
 """Kinematic 2D mock of the keep-away env, implementing ``docs/ICD.md`` (v0.2).
 

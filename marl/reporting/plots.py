@@ -43,6 +43,10 @@
 #     --curriculum was gone: restored the body, moved --curriculum into the
 #     record/ad-hoc main(), and curriculum figures save a PDF too again, as
 #     scripts/README.md says. (Austin Beinder)
+#   - 2026-11-23: --curriculum also writes <run>_soccer for runs with soccer
+#     stages: win / loss / draw rates (training and eval), episode length
+#     and reward per step; later a fifth panel, the training win rate per
+#     start type, once a stage logs it (kickoff layouts). (Austin Beinder)
 #   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
 #     oldest first; folded the function-level citations into this header;
 #     _end_labels' details went into the #25 and #38 entries; no behaviour
@@ -54,10 +58,6 @@
 #     ends, _declutter separates end labels that still overlap (in line
 #     order, inside the axes); curve and goto figures label their ends last,
 #     once the layout is final. 1-2 end figures render as before.
-#   - 2026-11-23: --curriculum also writes <run>_soccer for runs with soccer
-#     stages: win / loss / draw rates (training and eval), episode length
-#     and reward per step; later a fifth panel, the training win rate per
-#     start type, once a stage logs it (kickoff layouts). (Austin Beinder)
 #   - 2026-11-28: Removed a repeated 11-23 entry (the merge-fix one, kept
 #     above) left by the soccer merges; merged #53's entries into one. Moved
 #     from marl/ into the marl/reporting/ package with the other reporting
@@ -65,6 +65,7 @@
 #     (backlog task 13): removed the unused csv and glob imports, marked the
 #     results re-export and a false cell-var-from-loop, two dict literals;
 #     no behaviour change.
+#     Usage entries put in date order.
 # ==============================================================================
 """Report figures. Reads only CSVs that training, ``scripts/evaluate.py`` and
 ``scripts/calibrate.py`` already wrote, so making figures never re-runs anything.

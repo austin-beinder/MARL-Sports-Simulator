@@ -45,12 +45,13 @@
 #     warnings (a module-level disable of unused-argument and
 #     redefined-outer-name for the shared term signature); no behaviour change.
 #     (Austin Beinder)
-#   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
-#     oldest first; no behaviour change.
 #   - 2026-11-23: Soccer (docs/soccer_env_plan.md §5): the goal base term,
 #     the pbrs_ball_to_goal shaping term, pbrs_ball_acquisition treating a
 #     red-held ball as one to win back, and goal counts in PassMemory.
 #     (Austin Beinder)
+#   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
+#     oldest first; no behaviour change.
+#   - 2026-11-28: Usage entries put in date order; no behaviour change.
 # ==============================================================================
 """RL-side reward module (design #14, #15). The env never computes rewards.
 

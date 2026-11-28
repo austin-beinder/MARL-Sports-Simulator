@@ -16,14 +16,15 @@
 #     keepaway resets use the pass practice layout, plus red); claim_ball always
 #     has a loose ball. Pylint cleanup: wrapped lines over 100 characters; no
 #     behaviour change. (Austin Beinder)
-#   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
-#     oldest first; no behaviour change.
 #   - 2026-11-23: soccer: drawn exactly like keepaway. (Austin Beinder)
 #   - 2026-11-24: soccer kickoff layouts (soccer_start_mix and its options):
 #     the ball near a spot, a team on the ball, blues sometimes caught upfield
 #     but able to get back. (Austin Beinder)
+#   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
+#     oldest first; no behaviour change.
 #   - 2026-11-28: Repaired this header after the soccer merges (#49's merged
 #     11-07 entry back, the 11-23 entry after it).
+#     Usage entries put in date order.
 # ==============================================================================
 """Reference spawn sampler (design #17, ICD §8-§9).
 

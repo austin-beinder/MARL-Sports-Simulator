@@ -27,15 +27,16 @@
 #     (Player.show_calling). The claim_ball scenario: a loose ball, no red,
 #     terminated when a blue picks it up. Pylint cleanup: wrapped lines over 100
 #     characters; no behaviour change.
-#   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
-#     oldest first; no behaviour change. (JC Stinson III)
 #   - 2026-11-23: The game is built in _make_game, a hook the soccer adapter
 #     (pybullet_soccer_env.py) overrides; no behaviour change. (Austin Beinder)
 #   - 2026-11-24: Soccer kickoff layouts: the spawn gets the speeds, and reset's
 #     info names a kickoff layout's start_type. (Austin Beinder)
+#   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
+#     oldest first; no behaviour change. (JC Stinson III)
 #   - 2026-11-28: Repaired the soccer merges: this header (#49's entries and
 #     the 11-24 one back, a repeat dropped) and a second, identical SCENARIOS
-#     removed; no behaviour change. (JC Stinson III)
+#     removed; no behaviour change.
+#     Usage entries put in date order. (JC Stinson III)
 # ==============================================================================
 ### AI GENERATED
 """ICD adapter around the PyBullet keep-away game (``pybulletGame.KeepAwayEnv``).

@@ -18,14 +18,15 @@
 #     stage, keeping the earlier stages' output and curriculum.csv rows. Pylint
 #     cleanup: wrapped lines over 100 characters and fixed the new warnings; no
 #     behaviour change.
-#   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
-#     oldest first; no behaviour change. (JC Stinson III)
 #   - 2026-11-23: An optional top-level init_from in the curriculum TOML: the
 #     checkpoint stage 1 starts from (--init-from overrides it).
 #     [stage.train_start]: start options for a stage's training resets only;
 #     eval keeps the config's starts. (Austin Beinder)
+#   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
+#     oldest first; no behaviour change. (JC Stinson III)
 #   - 2026-11-28: Restored the top-level init_from, which a rebase had dropped
-#     (Austin's code from his pre-rebase #53 branch, eb5390d). (JC Stinson III)
+#     (Austin's code from his pre-rebase #53 branch, eb5390d).
+#     Usage entries put in date order. (JC Stinson III)
 # ==============================================================================
 """
 Curriculum training: run a list of training stages in order, each one starting from the
