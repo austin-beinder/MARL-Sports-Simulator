@@ -4,6 +4,25 @@
 # Date:    2026-10-10
 # Author:  JC Stinson III (LifeHackerIII)
 # Usage:
+#   - 2026-10-18: Moved action validation into module-level parse_actions()
+#     so the PyBullet adapter (pybullet_env.py) shares it. (Austin Beinder)
+#   - 2026-11-07: parse_actions also returns the kick vectors (the PyBullet
+#     adapter now kicks). The mock stays movement-only. (Austin Beinder)
+#   - 2026-11-08: Blue's speed without the ball is free_speed_factor x
+#     max_speed. (Austin Beinder)
+#   - 2026-11-08: Refuses the passing_drill scenario (it needs kicks).
+#     (Austin Beinder)
+#   - 2026-11-09: Refuses pass_practice and pass_practice_moving too. (Austin Beinder)
+#   - 2026-11-13: s["ball"]["passer"] (ICD §5), always None: the mock can't
+#     kick, so nobody ever passes. (Austin Beinder)
+#   - 2026-11-13: The optional "call" action, echoed as each blue's "calling"
+#     in s (parse_calls). (Austin Beinder)
+#   - 2026-11-23: Refuses the soccer scenario (no goals). (Austin Beinder)
+#   - 2026-11-14: The claim_ball scenario: a loose ball, no red, terminated
+#     when a blue picks it up. (Austin Beinder)
+#   - 2026-11-15: Pylint cleanup: wrapped lines over 100 characters and set
+#     _calls in __init__ (attribute-defined-outside-init); no behaviour
+#     change. (Austin Beinder)
 #   - 2026-10-10: Generated this entire file: a kinematic 2D mock env that
 #     implements docs/ICD.md v0.2 (action repeat, per-tick termination, walls,
 #     possession radius, carry slowdown, pursuit red, goto_target scenario,
@@ -64,6 +83,9 @@ class MockEnv:
             raise NotImplementedError(
                 f"the mock env can't run {cfg.scenario}: it has no kicks (use the PyBullet env)"
             )
+        # AI GENERATED (2026-11-23): no goals in the mock
+        if cfg.scenario == "soccer":
+            raise NotImplementedError("the mock env can't run soccer: it has no goals (use the PyBullet env)")
         self.cfg = cfg
         self.n_blue, self.n_red = cfg.n_blue, cfg.n_red
         half = np.asarray(cfg.field_size, dtype=float) / 2.0
