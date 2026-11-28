@@ -9,6 +9,8 @@
 #     (pybulletGame.SoccerEnv), a subclass of the keep-away adapter.
 #   - 2026-11-23: Passes shared.soccer.red_policy to the game
 #     (docs/red_dribble_plan.md). (Austin Beinder)
+#   - 2026-11-24: Passes shared.soccer.red_carry_speed_factor to the game.
+#     (Austin Beinder)
 # ==============================================================================
 ### AI GENERATED
 """ICD adapter around the PyBullet soccer game (``pybulletGame.SoccerEnv``).
@@ -67,6 +69,7 @@ class PyBulletSoccerEnv(PyBulletEnv):
                 n_blue=cfg.n_blue,
                 n_red=cfg.n_red,
                 red_policy=cfg.soccer.red_policy,  # AI GENERATED (2026-11-23)
+                red_carry_speed_multiplier=cfg.soccer.red_carry_speed_factor,  # 2026-11-24
             ),
             render_mode=render_mode,
         )

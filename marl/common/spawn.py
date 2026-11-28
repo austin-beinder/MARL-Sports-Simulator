@@ -21,6 +21,9 @@
 #   - 2026-11-23: soccer: drawn exactly like keepaway. (Austin Beinder)
 #   - 2026-11-15: Pylint cleanup: wrapped lines over 100 characters; no
 #     behaviour change. (Austin Beinder)
+#   - 2026-11-24: soccer kickoff layouts (soccer_start_mix and its options):
+#     the ball near a spot, a team on the ball, blues sometimes caught upfield
+#     but able to get back. (Austin Beinder)
 #   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
 #     oldest first; no behaviour change.
 # ==============================================================================
@@ -54,7 +57,14 @@ everyone). The other resets are the usual keepaway starts (``start_mix``, ``max_
 A curriculum steps it from 1 down to 0, so a policy trained on pass practice meets red in the
 layout it knows first. With 0 the draws are exactly the same as before the option existed.
 
-Constraints (all start types): every player is inside the walls; any two players
+``soccer_start_mix`` (soccer only, 2026-11-24): the share of resets that use a kickoff layout
+(``_kickoff_spawn``): a loose ball near the centre spot or a quarter spot, one player of the team
+"on the ball" about ``near_ball_dist`` from it, everyone else on their own side of the ball, and,
+when red is on the ball, sometimes blues caught upfield who can still get back in time. Its start
+types are ``KICKOFF_START_TYPES``; red may be nearest the ball, unlike every other start. With 0
+the draws are exactly the same as before the option existed.
+
+Constraints (all other start types): every player is inside the walls; any two players
 are at least ``min_clearance`` apart; every red is at least
 ``min_red_ball_dist`` (> possession radius) from the ball, so no reset starts
 with red possession or an unavoidable instant loss.
@@ -84,8 +94,17 @@ RESET_OPTION_KEYS = frozenset(
      "max_ball_dist",
      "drill_radius",  # AI GENERATED (2026-11-08)
      "pass_distance",  # AI GENERATED (2026-11-09)
-     "catch_start_mix"}  # AI GENERATED (2026-11-11)
+     "catch_start_mix",  # AI GENERATED (2026-11-11)
+     # AI GENERATED (2026-11-24): soccer kickoff layouts
+     "soccer_start_mix", "ball_spot_weights", "red_ball_share", "near_ball_dist",
+     "opponent_ball_dist", "upfield_share"}
 )
+### AI GENERATED (2026-11-24: soccer kickoff layouts)
+START_KICKOFF_BLUE = "kickoff_blue"  # a blue is nearest the loose ball
+START_KICKOFF_RED = "kickoff_red"  # a red is nearest it, every blue goal-side of the ball
+START_KICKOFF_RED_UPFIELD = "kickoff_red_upfield"  # ...with 1 to n_blue blues past the ball
+KICKOFF_START_TYPES = (START_KICKOFF_BLUE, START_KICKOFF_RED, START_KICKOFF_RED_UPFIELD)
+### END AI GENERATED
 
 
 @dataclass(frozen=True)
@@ -108,8 +127,13 @@ def sample_spawn(
     possession_radius: float,
     options: dict[str, Any],
     max_tries: int = 10_000,
+    soccer_speeds: tuple[float, float, float] | None = None,  # AI GENERATED (2026-11-24)
 ) -> Spawn:
     """Sample one start state. Deterministic for a given generator state.
+
+    ``soccer_speeds`` (2026-11-24): (a free blue's, a free red's, a carrying red's speed) in m/s,
+    needed only when a soccer kickoff layout is drawn (its upfield blues must be able to get
+    back in time).
 
     Raises ``ValueError`` for bad options and ``RuntimeError`` if the constraints
     can't be met (e.g. too many players for the field).
@@ -151,6 +175,19 @@ def sample_spawn(
         return _practice_spawn(rng, n_blue, n_red, lo, hi, clearance,
                                float(options["pass_distance"]), max_tries,
                                red_ball=red_ball)
+    ### END AI GENERATED
+    ### AI GENERATED (2026-11-24: soccer kickoff layouts)
+    kickoff_mix = float(options["soccer_start_mix"])
+    if not 0.0 <= kickoff_mix <= 1.0:
+        raise ValueError(f"soccer_start_mix must be in [0, 1], got {kickoff_mix}")
+    if kickoff_mix > 0 and scenario != "soccer":
+        raise ValueError(f"soccer_start_mix needs the soccer scenario, got {scenario!r}")
+    # Drawn only when the option is on, so soccer_start_mix = 0 leaves every other draw unchanged
+    if kickoff_mix > 0 and rng.random() < kickoff_mix:
+        if soccer_speeds is None:
+            raise ValueError("a soccer kickoff layout needs soccer_speeds")
+        return _kickoff_spawn(rng, n_blue, n_red, float(field_size[0]), lo, hi, clearance,
+                              possession_radius, options, soccer_speeds, max_tries)
     ### END AI GENERATED
 
     # Draw the start type FIRST, so it depends only on the seed (ICD §2).
@@ -277,6 +314,101 @@ def _practice_spawn(rng, n_blue, n_red, lo, hi, clearance, distance, max_tries,
         f"pass_distance={distance} doesn't fit "
         f"{n_blue} blue + {n_red} red at min_clearance={clearance}"
     )
+
+
+KICKOFF_SPOT_JITTER = 1.0  # 2026-11-24: the ball starts uniformly within 1 m of its spot
+KICKOFF_NEAR_JITTER = 0.2  # the near player stands near_ball_dist +-20% from the ball...
+KICKOFF_NEAR_ANGLE = np.pi / 3  # ...within 60 deg of straight behind it (its own side)
+KICKOFF_SIDE_GAP = 0.5  # m: everyone else starts at least this far on their side of the ball line
+GET_BACK_MARGIN = 0.5  # s: an upfield blue reaches its goal mouth at least this much before red
+
+
+def _kickoff_spawn(rng, n_blue, n_red, length, lo, hi, clearance, possession_radius, options,
+                   speeds, max_tries) -> Spawn:
+    """A soccer kickoff layout (2026-11-24). The ball starts loose near one of three spots
+    (``ball_spot_weights``: blue's quarter x = -L/4, the centre, red's quarter x = +L/4). One
+    player of the team on the ball (red with probability ``red_ball_share``) stands about
+    ``near_ball_dist`` from it, on its own side (red attacks west, so red's side of the ball is
+    east). Every opponent is at least ``opponent_ball_dist`` from the ball, and the near player is
+    nearer to it than anyone else. Everyone else starts on their own side of the ball's x: blues
+    west (goal side), reds east.
+
+    When red is on the ball, with probability ``upfield_share``, 1 to n_blue blues start upfield
+    (east of the ball) instead, each of them able to reach the middle of its goal mouth at a free
+    blue's speed ``GET_BACK_MARGIN`` s before red's near player could reach the ball and carry it
+    there. That is never possible past a ball at blue's own quarter, so upfield starts use only
+    the centre and red's quarter (their weights, renormalized); without either, no blue starts
+    upfield."""
+    blue_speed, red_speed, red_carry = speeds
+    spots_x = np.array([-length / 4, 0.0, length / 4])
+    weights = np.asarray(options["ball_spot_weights"], dtype=float)
+    red_on = bool(rng.random() < float(options["red_ball_share"])) and n_red > 0
+    n_up = 0
+    if red_on and n_blue and rng.random() < float(options["upfield_share"]) and weights[1:].sum() > 0:
+        n_up = int(rng.integers(1, n_blue + 1))
+        weights = np.array([0.0, weights[1], weights[2]])
+    spot = int(rng.choice(3, p=weights / weights.sum()))
+    near = int(rng.integers(n_red if red_on else n_blue))  # which player of that team
+    near_dist = float(options["near_ball_dist"])
+    far = float(options["opponent_ball_dist"])
+    goal = np.array([-length / 2, 0.0])  # the middle of blue's goal mouth
+    start_type = (START_KICKOFF_BLUE if not red_on
+                  else START_KICKOFF_RED_UPFIELD if n_up else START_KICKOFF_RED)
+
+    def side(n, east, ball_x):
+        """n points on one side of the ball line, inside the walls (east: x > ball_x)."""
+        x_lo, x_hi = ((ball_x + KICKOFF_SIDE_GAP, hi[0]) if east
+                      else (lo[0], ball_x - KICKOFF_SIDE_GAP))
+        return np.stack([rng.uniform(x_lo, x_hi, size=n), rng.uniform(lo[1], hi[1], size=n)],
+                        axis=-1).reshape(n, 2)
+
+    for _ in range(max_tries):
+        r = KICKOFF_SPOT_JITTER * np.sqrt(rng.random())
+        a = rng.uniform(0.0, 2.0 * np.pi)
+        ball = np.array([spots_x[spot], 0.0]) + r * np.array([np.cos(a), np.sin(a)])
+        d = near_dist * rng.uniform(1 - KICKOFF_NEAR_JITTER, 1 + KICKOFF_NEAR_JITTER)
+        a = (0.0 if red_on else np.pi) + rng.uniform(-KICKOFF_NEAR_ANGLE, KICKOFF_NEAR_ANGLE)
+        near_pos = ball + d * np.array([np.cos(a), np.sin(a)])
+        if red_on:
+            red = side(n_red, True, ball[0])
+            red[near] = near_pos
+            blue = np.concatenate([side(n_up, True, ball[0]), side(n_blue - n_up, False, ball[0])])
+            opponents = blue
+        else:
+            blue = side(n_blue, False, ball[0])
+            blue[near] = near_pos
+            red = side(n_red, True, ball[0])
+            opponents = red
+        players = np.concatenate([blue, red])
+        if np.any(ball < lo) or np.any(ball > hi) or np.any(players < lo) or np.any(players > hi):
+            continue  # outside the walls
+        if len(players) > 1:
+            gaps = np.linalg.norm(players[:, None, :] - players[None, :, :], axis=-1)
+            if gaps[np.triu_indices(len(players), k=1)].min() < clearance:
+                continue
+        to_ball = np.linalg.norm(players - ball, axis=-1)
+        near_i = (n_blue + near) if red_on else near
+        if np.delete(to_ball, near_i).min(initial=np.inf) <= to_ball[near_i]:
+            continue  # the near player must be the nearest
+        if len(opponents) and np.linalg.norm(opponents - ball, axis=-1).min() < far:
+            continue
+        if to_ball.min() <= possession_radius:
+            continue  # the ball starts loose
+        if n_up:
+            red_time = (np.linalg.norm(near_pos - ball) / red_speed
+                        + np.linalg.norm(ball - goal) / red_carry)
+            blue_times = np.linalg.norm(blue[:n_up] - goal, axis=-1) / blue_speed
+            if blue_times.max() > red_time - GET_BACK_MARGIN:
+                continue  # an upfield blue couldn't get back in time
+        return Spawn(
+            start_type=start_type,
+            blue_pos=tuple((float(x), float(y)) for x, y in blue),
+            red_pos=tuple((float(x), float(y)) for x, y in red),
+            ball_pos=(float(ball[0]), float(ball[1])),
+            holder=None,
+        )
+    raise RuntimeError(f"no valid {start_type} spawn after {max_tries} tries; the constraints are "
+                       f"too tight for field length {length} with {n_blue} blue + {n_red} red")
 
 
 def _ball_near(rng: np.random.Generator, blue: np.ndarray, radius: float) -> np.ndarray:

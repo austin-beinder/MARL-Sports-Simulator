@@ -11,6 +11,8 @@
 #     pass_distance and catch_start_mix (keepaway starts in the pass practice
 #     layout, plus red). Pylint cleanup: wrapped lines over 100 characters; no
 #     behaviour change. (Austin Beinder)
+#   - 2026-11-24: ... and the soccer kickoff layout options (tested in
+#     tests/test_soccer.py). (Austin Beinder)
 #   - 2026-11-25: Unused unpacked values replaced with _ (pylint cleanup,
 #     backlog task 13). Citation cleanup (backlog task 9): one Usage entry per
 #     PR, oldest first; added the module docstring; no behaviour change.
@@ -127,7 +129,11 @@ def test_infeasible_constraints_raise():
                      "min_red_ball_dist": 3.0,
                      # AI GENERATED (max_ball_dist, drills)
                      "max_ball_dist": 0.0, "drill_radius": 2.0, "pass_distance": 2.0,
-                     "catch_start_mix": 0.0},  # AI GENERATED (2026-11-11)
+                     "catch_start_mix": 0.0,  # AI GENERATED (2026-11-11)
+                     # AI GENERATED (2026-11-24): soccer kickoff layouts (off)
+                     "soccer_start_mix": 0.0, "ball_spot_weights": (1.0, 1.0, 1.0),
+                     "red_ball_share": 0.5, "near_ball_dist": 1.0, "opponent_ball_dist": 3.0,
+                     "upfield_share": 0.5},
             max_tries=200,
         )
 

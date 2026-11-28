@@ -15,6 +15,7 @@
 #     iteration (backlog task 1: the old ~50-line throttle was removed).
 #   - 2026-11-01: Pinned run.env = "mock" in every test config: PyBullet is the
 #     default now, and these test the training loop, not the physics (task 3).
+#   - 2026-11-24: A test for rl.ppo.lr_decay = "linear". (Austin Beinder)
 #   - 2026-11-25: Citation cleanup (backlog task 9): dropped the Prompt summary
 #     and Human review lines; added the module docstring; no behaviour change.
 # ==============================================================================
@@ -166,6 +167,27 @@ def test_shaping_column_in_train_csv(tmp_path):
         assert float(r["reward_shaping_mean_unscaled"]) == pytest.approx(float(r["reward_mean_unscaled"]) - 1.0, abs=1e-5)
     # Evaluation reports the task reward only (survival: 1 per step), shaping or not.
     assert all(float(r["mean_reward"]) == 1.0 for r in rows(shaped / "eval.csv"))
+
+
+### AI GENERATED (2026-11-24: rl.ppo.lr_decay)
+def test_linear_lr_decay(tmp_path):
+    # 256 steps / 64 = 4 iterations: lr, 3/4 lr, 1/2 lr, 1/4 lr
+    cfg = with_overrides(tiny(), {"rl": {"ppo": {"lr_decay": "linear"}}})
+    res = train(cfg, tmp_path / "decay", log=quiet)
+    lr = cfg.rl.ppo.lr
+    assert [float(r["lr"]) for r in rows(res.out_dir / "train.csv")] == pytest.approx(
+        [lr, 0.75 * lr, 0.5 * lr, 0.25 * lr])
+    # The optimizers really ran at the last lr (it's saved with their state)
+    ckpt = load_checkpoint(res.out_dir / "checkpoints" / "final.pt")
+    for opt in ("actor_opt", "critic_opt"):
+        assert ckpt[opt]["param_groups"][0]["lr"] == pytest.approx(0.25 * lr)
+    # The default keeps the lr constant and train.csv has no lr column
+    plain = train(tiny(), tmp_path / "plain", log=quiet).out_dir
+    assert "lr" not in rows(plain / "train.csv")[0]
+    assert load_checkpoint(plain / "checkpoints" / "final.pt")["actor_opt"]["param_groups"][0]["lr"] == lr
+    with pytest.raises(ValueError, match="lr_decay"):
+        with_overrides(tiny(), {"rl": {"ppo": {"lr_decay": "cosine"}}})
+### END AI GENERATED
 
 
 def test_set_can_enable_a_shaping_term():

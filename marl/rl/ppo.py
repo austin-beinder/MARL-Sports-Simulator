@@ -13,6 +13,7 @@
 #     with its own per-blue advantage (RolloutBuffer.compute_call_advantages);
 #     the team advantage then scores every other head. Pylint cleanup: wrapped
 #     lines over 100 characters; no behaviour change. (Austin Beinder)
+#   - 2026-11-24: PPOUpdater.set_lr, for rl.ppo.lr_decay. (Austin Beinder)
 #   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
 #     oldest first; no behaviour change.
 # ==============================================================================
@@ -76,6 +77,14 @@ class PPOUpdater:
         self.call_coef = call_coef  # AI GENERATED (2026-11-14): > 0 = the call head's own advantage
         self.actor_opt = torch.optim.Adam(actor.parameters(), lr=ppo.lr, eps=ppo.adam_eps)
         self.critic_opt = torch.optim.Adam(critic.parameters(), lr=ppo.lr, eps=ppo.adam_eps)
+
+    ### AI GENERATED (2026-11-24: rl.ppo.lr_decay)
+    def set_lr(self, lr: float) -> None:
+        """Set both optimizers' learning rate (the training loop's lr schedule)."""
+        for opt in (self.actor_opt, self.critic_opt):
+            for group in opt.param_groups:
+                group["lr"] = lr
+    ### END AI GENERATED
 
     def update(self, buf: RolloutBuffer, rng: np.random.Generator) -> dict[str, float]:
         """K epochs of minibatch updates on a full buffer (advantages computed). Returns

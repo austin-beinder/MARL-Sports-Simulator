@@ -23,6 +23,9 @@
 #     100 characters; no behaviour change. (Austin Beinder)
 #   - 2026-11-23: Records each soccer episode's outcome; summarize adds
 #     win_rate, loss_rate and draw_rate. (Austin Beinder)
+#   - 2026-11-24: A kickoff layout's start type comes from reset's info;
+#     summarize(by_start=True) adds win / loss rates per kickoff start type.
+#     (Austin Beinder)
 #   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
 #     oldest first; no behaviour change.
 # ==============================================================================
@@ -53,7 +56,8 @@ import numpy as np
 import torch
 
 from marl.common.config import Config
-from marl.common.spawn import START_FREE_BALL, START_POSSESSION, START_TARGET
+from marl.common.spawn import (KICKOFF_START_TYPES, START_FREE_BALL,  # AI GENERATED (kickoff)
+                               START_POSSESSION, START_TARGET)
 from marl.rl.actions import actions_from_samples  # AI GENERATED (kick heads too)
 from marl.rl.networks import Actor
 from marl.rl.reward import RewardModule, effective_terminal
@@ -91,8 +95,9 @@ def run_episodes(
     options = cfg.shared.start.to_reset_options()
     records = []
     for seed in seeds:
-        s, _ = env.reset(seed=int(seed), options=options)
-        start_type = start_type_of(s, cfg.shared.scenario)
+        s, info = env.reset(seed=int(seed), options=options)
+        # AI GENERATED (2026-11-24): a soccer kickoff layout names itself in reset's info
+        start_type = info.get("start_type") or start_type_of(s, cfg.shared.scenario)
         base_sum = 0.0  # the task reward only: shaping is a training aid, never part of evaluation
         # AI GENERATED (2026-11-08): this episode's pass bookkeeping
         memory = reward_fn.new_episode()
@@ -142,8 +147,10 @@ def evaluate_actor(
         return run_episodes(env, actor_policy(actor, featurizer, deterministic), cfg, reward_fn, seeds, on_step)
 
 
-def summarize(records: Sequence[EpisodeRecord]) -> dict[str, float]:
-    """Episode statistics with a FIXED set of keys (CSV columns), NaN where undefined."""
+def summarize(records: Sequence[EpisodeRecord], by_start: bool = False) -> dict[str, float]:
+    """Episode statistics with a FIXED set of keys (CSV columns), NaN where undefined.
+    ``by_start`` (2026-11-24, soccer) adds the episode count and win / loss rates of each kickoff
+    start type and of the usual starts (``normal``)."""
     nan = float("nan")
     lengths = np.array([r.length for r in records], dtype=float)
     out: dict[str, float] = {
@@ -165,6 +172,16 @@ def summarize(records: Sequence[EpisodeRecord]) -> dict[str, float]:
         sel = lengths[[r.start_type == st for r in records]] if len(records) else lengths
         out[f"n_{st}"] = len(sel)
         out[f"len_mean_{st}"] = float(sel.mean()) if len(sel) else nan
+    ### AI GENERATED (2026-11-24: soccer kickoff layouts)
+    if by_start:
+        for st in ("normal", *KICKOFF_START_TYPES):
+            group = [r for r in records if (r.start_type not in KICKOFF_START_TYPES
+                                            if st == "normal" else r.start_type == st)]
+            out[f"n_{st}"] = len(group)
+            rates = _outcome_rates(group)
+            out[f"win_rate_{st}"] = rates["win_rate"]
+            out[f"loss_rate_{st}"] = rates["loss_rate"]
+    ### END AI GENERATED
     return out
 
 

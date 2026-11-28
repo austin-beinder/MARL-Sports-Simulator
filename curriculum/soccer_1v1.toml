@@ -1,0 +1,94 @@
+# ==============================================================================
+# AI CITATION
+# Tool:    Claude Code (Claude Opus 5.5)
+# Date:    2026-11-23
+# Author:  Austin Beinder
+# Usage:
+#   - 2026-11-23: Created this file: the first soccer curriculum, one 1v1
+#     stage against the dribbling red, warm-started from the keep-away
+#     curriculum's free_ball actor (docs/soccer_env_plan.md §12).
+#   - 2026-11-23: Stage 2, two_v_two: 2v2, red at 2.0 m/s all the time.
+#   - 2026-11-24: Stage 2's red carrier slows to 1.5 m/s like blue's
+#     (red_carry_speed_factor 0.75): at 2.0 m/s blue stopped chasing it.
+#   - 2026-11-24: Stage 2 anneals the lr to 0 (rl.ppo.lr_decay = "linear").
+#   - 2026-11-24: Stage 2 trains mostly from kickoff layouts, blue defending
+#     or at midfield ([stage.train_start]).
+# ==============================================================================
+# Soccer 1v1 from a keep-away actor (see the docstring in runner.py for how stages work).
+#   1. dribbling_red: soccer 1v1 against a red that chases the ball and, once it has it, carries it
+#      into blue's (west) goal. Blue attacks the east goal. First goal ends the episode; 30 s
+#      without one is a draw.
+#   2. two_v_two: 2v2 against two dribbling reds, with the same speeds as blue: 2.0 m/s without
+#      the ball (was 1.8), 1.5 m/s with it (red_carry_speed_factor 0.75, like blue's carry).
+#      The learning rate falls linearly to 0 over the stage. Most training games start from a
+#      kickoff layout with red on the ball (blue defending, sometimes from upfield) or at
+#      midfield ([stage.train_start]); eval stays on the usual starts.
+#      Starts from stage 1's actor and critic (same scenario and reward); the warm start grows
+#      both for the new players. (The curriculum keeps its soccer_1v1 name so the stages share
+#      one run folder.)
+#
+# Stage 1 starts from the free_ball stage of curriculum/keepaway_1v1.toml (init_from below), an
+# actor that already gets to a loose ball and keeps it from a red. Its red columns carry over
+# as they are, so it still knows about red; only the new soccer goals block (where the two goals
+# are) starts at zero weight. The critic starts fresh: keep-away's survival reward isn't soccer's
+# goal reward. There was a 1v0 empty-net stage first in the plan; it was dropped because going
+# 1v1 -> 1v0 -> 1v1 throws red's columns away and makes the actor relearn them.
+#
+# No gate: the runner's gate scores survival (episode length), and in soccer a short episode
+# means somebody scored, either side. Watch win_rate / loss_rate in train.csv and eval.csv.
+#
+# init_from lives in runs/ (gitignored), so it needs that keep-away run first:
+#   python curriculum/runner.py curriculum/keepaway_1v1.toml --seed 0
+# or any other actor:  --init-from CHECKPOINT
+#
+#   python curriculum/runner.py curriculum/soccer_1v1.toml --seed 0
+#   python curriculum/runner.py curriculum/soccer_1v1.toml --seed 0 --start-at 2  # keep stage 1
+
+name = "soccer_1v1"
+config = "configs/soccer_1v1_dribble.toml"  # soccer 1v1, red_policy = "dribble", kicking on
+env = "pybullet"                            # soccer is PyBullet only
+init_from = "runs/curriculum_keepaway_1v1_pybullet_seed0/02_free_ball/checkpoints/final.pt"
+
+[[stage]]
+name = "dribbling_red"
+total_steps = 1_000_000     # no threshold = no gate: always runs this many steps
+
+[[stage]]
+name = "two_v_two"
+total_steps = 1_000_000     # no gate, like stage 1
+
+[stage.overrides.shared]
+n_blue = 2                  # a teammate for blue (same shared policy)...
+n_red = 2                   # ...and a second red. Red's dribble rule: the red with the ball carries
+                            # it to blue's goal, the other red chases the ball
+red_max_speed = 2.0         # red now as fast as a free blue without the ball...
+
+[stage.overrides.shared.soccer]
+red_carry_speed_factor = 0.75  # ...and as slow as a carrying blue with it: 2.0 x 0.75 = 1.5 m/s.
+                            # So both teams are 2.0 m/s free, 1.5 m/s carrying. With red carrying
+                            # at 2.0, blue learned it wasn't worth chasing a red carrier and waited
+
+[stage.overrides.rl]
+new_player_init = "random"  # the new teammate's and red's input columns start at the fresh
+                            # network's random init, not zero, so the actor sees them from the
+                            # start (zero columns were barely used after 180k steps in passing_3v1)
+
+[stage.overrides.rl.ppo]
+lr_decay = "linear"         # lr 3e-4 -> 0 over the stage. With a constant lr, both 2v2 runs
+                            # peaked (~65-73% wins at 250-330k steps), then slid to ~56-60% as the
+                            # blues' movement grew more random and passive
+
+# Training starts only (eval.csv keeps the usual starts, so it compares with the earlier runs).
+# The usual starts always favour blue (a blue holds the ball, or it is loose nearer a blue), and
+# with lr decay blue held ~70% wins but its losses crept up: it rarely practised defending.
+[stage.train_start]
+soccer_start_mix = 0.8          # 80% of training games start from a kickoff layout: the ball loose
+                                # within 1 m of a spot, one player of the team "on the ball" ~1 m
+                                # from it, everyone else on their own side of the ball
+ball_spot_weights = [2, 2, 1]   # blue's quarter (x = -4 m), centre, red's quarter (x = +4 m):
+                                # mostly defending and midfield
+red_ball_share = 0.65           # red is on the ball in 65% of kickoff layouts
+upfield_share = 0.5             # half of those put 1 or 2 blues upfield (past the ball), each still
+                                # able to reach its goal mouth 0.5 s before red could carry it in.
+                                # So ~26% of training games are plain defending, ~26% defending from
+                                # upfield, ~28% blue on the ball, 20% the usual starts

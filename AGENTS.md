@@ -131,6 +131,8 @@ configs/*.toml -> marl.common.config.Config
   `GoalSpec.dribble_waypoint` (a point 0.5 m in front of the mouth until lined up between the posts,
   then the pocket), the same rule blue's scripted `dribble` baseline uses for the east goal. A
   curriculum stage turns it on with `[stage.overrides.shared.soccer] red_policy = "dribble"`.
+  `[shared.soccer] red_carry_speed_factor` (default 1.0) slows a red carrier to `red_max_speed ×`
+  the factor, as `carry_speed_factor` does blue.
 - `PyBulletSoccerEnv` subclasses `PyBulletEnv` through two hooks, `_make_game` and `_game_events`
   (which adds the ICD `goal` event). `Ball.goal_lanes` lets a kick at a goal's mouth go in instead
   of being clamped back by `play_area`; keep-away leaves it empty.
@@ -143,31 +145,30 @@ configs/*.toml -> marl.common.config.Config
   reference (`watch.py --baseline dribble`).
 - `configs/soccer_1v0.toml` (an empty net, the smoke test), `configs/soccer_1v1.toml` and
   `configs/soccer_1v1_dribble.toml` (against a dribbling red; `python pybulletGame/soccer_env.py
-  --red-policy dribble` plays it by hand). A soccer
-  curriculum (keep-away actor → go to goal → add red) is planned after this.
-
-## Soccer
-
-- `scenario = "soccer"` (PyBullet only; plan: `docs/soccer_env_plan.md`). `pybulletGame/soccer_env.py`
-  is its own game, not a keep-away scenario: a goal in each end wall (`goal.standard_goals`, sized by
-  `[shared.soccer]` `goal_width` / `goal_depth`), blue defends west and attacks east. Red possession
-  is not terminal; either team takes the ball by touching the carrier. The first goal ends the
-  episode (`terminated`), any team, own goals included; no goal by the time limit is a draw
-  (`truncated`). Spawns are keepaway's.
-- Red's fixed policy (`SoccerEnv.red_policy`) just chases the ball, so a red holding it stands still
-  and red can't score yet; a dribble-to-goal red is the next PR.
-- `PyBulletSoccerEnv` subclasses `PyBulletEnv` through two hooks, `_make_game` and `_game_events`
-  (which adds the ICD `goal` event). `Ball.goal_lanes` lets a kick at a goal's mouth go in instead
-  of being clamped back by `play_area`; keep-away leaves it empty.
-- RL side: base reward `goal` pays ±1 / (1 − γ), so the learner sees ±1 per goal after the
-  (1 − γ) scale. `pbrs_ball_to_goal` (soccer only) is potential-based on the ball's distance to
-  red's goal. In soccer `pbrs_ball_acquisition` treats a red-held ball like a loose one. `o_i` ends
-  with a `goals` block (attacking and defending goal centres relative to the agent), so keep-away
-  actors warm-start into soccer like a growing team. `train.csv` / `eval.csv` log `win_rate`,
-  `loss_rate` and `draw_rate` (NaN in other scenarios). The scripted `dribble` baseline is soccer's
-  reference (`watch.py --baseline dribble`).
-- `configs/soccer_1v0.toml` (an empty net, the smoke test) and `configs/soccer_1v1.toml`. A soccer
-  curriculum (keep-away actor → go to goal → add red) is planned after this.
+  --red-policy dribble` plays it by hand).
+- `curriculum/soccer_1v1.toml` is the first soccer curriculum, warm-started through its
+  `init_from` from `keepaway_1v1.toml`'s `free_ball` actor, so it keeps its red columns (a 1v0
+  empty-net stage first was dropped: 1v1 → 1v0 → 1v1 throws red's columns away). No gates
+  (survival says nothing in soccer), 1M steps each:
+  1. `dribbling_red`: 1v1 against the dribbling red. Its first run reached ~85% wins by 200k steps,
+     then settled near 70–75%.
+  2. `two_v_two`: 2v2, two dribbling reds with blue's speeds: `red_max_speed = 2.0` and
+     `red_carry_speed_factor = 0.75` (2.0 m/s free, 1.5 m/s carrying), `new_player_init =
+     "random"`, `rl.ppo.lr_decay = "linear"`. With a constant lr it peaked, then slid: red carrying
+     at 2.0 m/s, ~65% wins at ~250k steps down to ~56%; carrying at 1.5 m/s, ~73% through ~330k
+     down to ~60%, both times as the blues' movement grew more random and passive. With lr decay
+     it held ~69-71% to 560k, but losses crept up (25% -> 30%): the usual starts always favour
+     blue. So it now trains mostly from kickoff layouts (`[stage.train_start]`, below): 80% of
+     training games, red on the ball in 65% of them, mostly at blue's quarter or the centre.
+- Kickoff layouts (`[shared.start] soccer_start_mix` and its options, `_kickoff_spawn` in
+  `marl/common/spawn.py`): the ball loose within 1 m of blue's quarter, the centre or red's
+  quarter, one player of the team on the ball ~`near_ball_dist` from it, every opponent at least
+  `opponent_ball_dist` away, everyone else on their own side of the ball. With red on the ball,
+  `upfield_share` of them put 1 to n_blue blues past the ball, each able to reach its goal mouth
+  0.5 s before red could carry the ball in (never at blue's quarter). Reset's info names them
+  (`kickoff_blue`, `kickoff_red`, `kickoff_red_upfield`), and soccer runs log `win_rate_<start>` /
+  `loss_rate_<start>` / `n_<start>` per start type (`normal` = the usual starts) in the CSVs; the
+  soccer figure's fifth panel plots them.
 
 ## Hard constraints
 
@@ -353,6 +354,12 @@ configs/*.toml -> marl.common.config.Config
   name in the current TOML), and their `curriculum.csv` rows are kept. Stage
   N onward needs `--overwrite` if it already ran. `--init-from CHECKPOINT`
   starts the first trained stage from any checkpoint instead.
+- A stage's `[stage.train_start]` table (any `[shared.start]` keys) applies to its training
+  resets only; its config, and so `eval.csv`, keeps the usual starts. A key a stage steps through
+  `levels` can't be in it.
+- A curriculum TOML's optional top-level `init_from` (repo-relative) is the
+  checkpoint stage 1 starts from, e.g. another curriculum's stage in `runs/`.
+  It applies only when the run starts at stage 1; `--init-from` overrides it.
 
 ## Configuration
 
@@ -366,6 +373,8 @@ configs/*.toml -> marl.common.config.Config
 - `run.env` defaults to `"pybullet"`, the real sim. Pass `--env mock` (or set
   `run.env = "mock"`) for the fast stand-in. Override any key with
   `--set section.key=value`.
+- `rl.ppo.lr_decay` (default `"none"`): `"linear"` anneals both optimizers' lr from `rl.ppo.lr` to
+  0 over the run and adds an `lr` column to `train.csv`.
 - Run directories always name their env: `runs/<config>_<env>_seed<N>/`
   (e.g. `keepaway_1v1_pybullet_seed0`, `keepaway_1v1_mock_seed0`), and
   calibration tables are `calibration_<config>_<env>.csv`. Runs from before

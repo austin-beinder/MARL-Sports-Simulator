@@ -12,6 +12,8 @@ Usage:
     ball carries it into blue's goal (GoalSpec.dribble_waypoint) and every other red keeps
     chasing the ball. The joystick demo takes --red-policy. From docs/red_dribble_plan.md;
     decisions by Austin Beinder.
+  - 2026-11-24: SoccerConfig.red_carry_speed_multiplier: a red holding the ball moves at
+    red_max_speed x this (1.0 by default, as before). Decision by Austin Beinder.
 
 The "gym" layer for soccer. Like keep_away_env.KeepAwayEnv, it owns its own pybullet simulation
 and is the only thing the RL code needs to talk to:
@@ -102,6 +104,8 @@ class SoccerConfig:
 
     # Red's fixed policy (RED_POLICIES): "chase" the ball, or "dribble" it into blue's goal
     red_policy: str = "chase"
+    # A red holding the ball moves at red_max_speed x this (2026-11-24; 1.0: as fast as without it)
+    red_carry_speed_multiplier: float = 1.0
 
 
 class SoccerEnv:
@@ -317,13 +321,16 @@ class SoccerEnv:
         """Red's velocity (m/s), with keep-away's P-controller. Every red chases the ball; a red
         holding it is on top of it, so under "chase" it keeps still. Under "dribble" a red holding
         the ball runs it into blue's goal instead, through the waypoints of
-        GoalSpec.dribble_waypoint (the same rule as blue's scripted dribble baseline). Red keeps
-        its own speed while carrying."""
+        GoalSpec.dribble_waypoint (the same rule as blue's scripted dribble baseline). A red
+        carrying the ball moves at red_max_speed x red_carry_speed_multiplier (2026-11-24)."""
         cfg = self.config
         target = self.ball.position
-        if cfg.red_policy == "dribble" and self.ball.possession_player is player:
-            target = self._red_target.dribble_waypoint(player.position, cfg.player_radius)
-        return KeepAwayEnv.chase_velocity(player.position, target, cfg.red_gain, cfg.red_max_speed)
+        max_speed = cfg.red_max_speed
+        if self.ball.possession_player is player:
+            max_speed *= cfg.red_carry_speed_multiplier  # AI GENERATED (2026-11-24)
+            if cfg.red_policy == "dribble":
+                target = self._red_target.dribble_waypoint(player.position, cfg.player_radius)
+        return KeepAwayEnv.chase_velocity(player.position, target, cfg.red_gain, max_speed)
 
     # ---------- Goals ----------
 

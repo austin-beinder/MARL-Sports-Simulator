@@ -12,6 +12,11 @@
 #   - 2026-11-23: shared.soccer.red_policy: config validation, the adapter
 #     passing it on, a dribbling red scoring through the ICD, and its loss
 #     rate against a still blue (docs/red_dribble_plan.md). (Austin Beinder)
+#   - 2026-11-24: shared.soccer.red_carry_speed_factor: validation and the
+#     adapter passing it on. (Austin Beinder)
+#   - 2026-11-24: Kickoff layouts: their rules over many seeds, the shares,
+#     mix 0 drawing like keepaway, validation, the env's start_type, win
+#     rates by start, and a training run logging them. (Austin Beinder)
 # ==============================================================================
 ### AI GENERATED
 """The soccer scenario, RL side (the game itself: pybulletGame/tests/soccer_env_test.py)."""
@@ -25,6 +30,10 @@ import torch
 
 from marl.baselines import baselines_for, make_baseline
 from marl.common.config import config_from_dict, config_to_dict
+### AI GENERATED (2026-11-24: kickoff layouts)
+from marl.common.spawn import (KICKOFF_START_TYPES, START_KICKOFF_BLUE, START_KICKOFF_RED,
+                               START_KICKOFF_RED_UPFIELD, sample_spawn)
+### END AI GENERATED
 from marl.envs import make_env
 from marl.envs.pybullet_soccer_env import PyBulletSoccerEnv
 from marl.rl.checkpoint import warm_start
@@ -266,6 +275,18 @@ def test_adapter_passes_red_policy_to_the_game(policy):
         env.close()
 
 
+def test_red_carry_speed_factor_config_and_adapter():  # 2026-11-24
+    assert soccer().shared.soccer.red_carry_speed_factor == 1.0
+    for bad in (0.0, 1.5):
+        with pytest.raises(ValueError, match="red_carry_speed_factor"):
+            soccer(shared={"soccer": {"red_carry_speed_factor": bad}})
+    env = make_env(soccer(shared={"soccer": {"red_carry_speed_factor": 0.75}}))
+    try:
+        assert env._game.config.red_carry_speed_multiplier == 0.75  # pylint: disable=protected-access
+    finally:
+        env.close()
+
+
 def test_dribbling_red_scores_through_the_icd():
     env = make_env(soccer(shared={"soccer": {"red_policy": "dribble"}, "max_episode_steps": 600}))
     try:
@@ -303,4 +324,150 @@ def test_tiny_soccer_training_run(tmp_path):
         rows = list(csv.DictReader(f))
     assert rows and {"win_rate", "loss_rate", "draw_rate"} <= set(rows[0])
     assert (out / "checkpoints" / "final.pt").exists()
+### END AI GENERATED
+
+
+### AI GENERATED (2026-11-24: soccer kickoff layouts)
+# --- Kickoff layouts ---------------------------------------------------------------------------
+KICKOFF = {"soccer_start_mix": 1.0}
+SPEEDS = (2.0, 2.0, 1.5)  # a free blue, a free red, a carrying red (the 2v2 stage's speeds)
+
+
+def kickoff_spawn(seed, n_blue=2, n_red=2, speeds=SPEEDS, **start):
+    cfg = soccer(shared={"n_blue": n_blue, "n_red": n_red, "start": {**KICKOFF, **start}})
+    s = cfg.shared
+    return s, sample_spawn(np.random.default_rng(seed), scenario="soccer", n_blue=n_blue,
+                           n_red=n_red, field_size=s.field_size, player_radius=s.player_radius,
+                           possession_radius=s.possession_radius,
+                           options=s.start.to_reset_options(), soccer_speeds=speeds)
+
+
+@pytest.mark.parametrize("teams", [(1, 1), (2, 2), (3, 2), (2, 0)])
+def test_kickoff_layouts_keep_their_rules(teams):
+    n_blue, n_red = teams
+    seen = set()
+    for seed in range(300):
+        s, sp = kickoff_spawn(seed, n_blue, n_red)
+        st, length = s.start, s.field_size[0]
+        seen.add(sp.start_type)
+        assert sp.start_type in KICKOFF_START_TYPES and sp.holder is None
+        ball = np.array(sp.ball_pos)
+        blue, red = np.array(sp.blue_pos).reshape(-1, 2), np.array(sp.red_pos).reshape(-1, 2)
+        # the ball within 1 m of a spot
+        assert min(abs(np.linalg.norm(ball - (x, 0.0))) for x in (-length / 4, 0, length / 4)) <= 1.0
+        red_on = sp.start_type != START_KICKOFF_BLUE
+        team, opponents = (red, blue) if red_on else (blue, red)
+        players = np.concatenate([blue, red])
+        dist = np.linalg.norm(players - ball, axis=-1)
+        near = np.argmin(np.linalg.norm(team - ball, axis=-1))
+        near_d = np.linalg.norm(team[near] - ball)
+        assert 0.8 * st.near_ball_dist - 1e-9 <= near_d <= 1.2 * st.near_ball_dist + 1e-9
+        assert near_d == dist.min() and np.sum(dist == near_d) == 1  # the nearest, alone
+        assert dist.min() > s.possession_radius  # loose
+        if len(opponents):
+            assert np.linalg.norm(opponents - ball, axis=-1).min() >= st.opponent_ball_dist
+        # sides: red's near player east of the ball (it attacks west), blue's west
+        assert (team[near][0] > ball[0]) == red_on
+        others = np.delete(team, near, axis=0)
+        assert np.all(others[:, 0] >= ball[0] + 0.5) if red_on else np.all(others[:, 0] <= ball[0] - 0.5)
+        if red_on:
+            upfield = blue[blue[:, 0] > ball[0]]
+            assert np.all(blue[blue[:, 0] <= ball[0]][:, 0] <= ball[0] - 0.5)
+            assert (len(upfield) > 0) == (sp.start_type == START_KICKOFF_RED_UPFIELD)
+            if len(upfield):
+                assert np.linalg.norm(ball - (-length / 4, 0.0)) > 1.0  # never blue's quarter
+                goal = np.array([-length / 2, 0.0])
+                red_time = near_d / SPEEDS[1] + np.linalg.norm(ball - goal) / SPEEDS[2]
+                assert np.all(np.linalg.norm(upfield - goal, axis=-1) / SPEEDS[0]
+                              <= red_time - 0.5 + 1e-9)
+        else:
+            assert np.all(red[:, 0] >= ball[0] + 0.5)
+        half = np.array(s.field_size) / 2 - s.player_radius
+        assert np.all(np.abs(players) <= half + 1e-9)
+        if len(players) > 1:
+            gaps = np.linalg.norm(players[:, None] - players[None], axis=-1)
+            assert gaps[np.triu_indices(len(players), 1)].min() >= st.min_clearance
+    assert seen == ({START_KICKOFF_BLUE} if n_red == 0 else set(KICKOFF_START_TYPES))
+
+
+def test_kickoff_shares_follow_the_options():
+    n = 2000
+    types = [kickoff_spawn(seed, red_ball_share=0.75, upfield_share=0.4)[1].start_type
+             for seed in range(n)]
+    red = sum(t != START_KICKOFF_BLUE for t in types) / n
+    up = sum(t == START_KICKOFF_RED_UPFIELD for t in types) / n
+    assert red == pytest.approx(0.75, abs=0.04) and up == pytest.approx(0.75 * 0.4, abs=0.04)
+    # the spots follow their weights: only the centre
+    for seed in range(50):
+        _, sp = kickoff_spawn(seed, ball_spot_weights=[0, 1, 0])
+        assert np.linalg.norm(sp.ball_pos) <= 1.0
+    # only blue's quarter: nobody upfield (they could never get back), and no error
+    assert all(kickoff_spawn(seed, ball_spot_weights=[1, 0, 0], red_ball_share=1.0, upfield_share=1.0)
+               [1].start_type == START_KICKOFF_RED for seed in range(50))
+
+
+def test_soccer_start_mix_is_the_kickoff_share_and_zero_draws_like_keepaway():
+    n = 1000
+    types = [kickoff_spawn(seed, soccer_start_mix=0.3)[1].start_type for seed in range(n)]
+    assert sum(t in KICKOFF_START_TYPES for t in types) / n == pytest.approx(0.3, abs=0.04)
+    for seed in range(50):  # 0: exactly the keepaway draws soccer has always used
+        s, sp = kickoff_spawn(seed, soccer_start_mix=0.0)
+        keep = sample_spawn(np.random.default_rng(seed), scenario="keepaway", n_blue=2, n_red=2,
+                            field_size=s.field_size, player_radius=s.player_radius,
+                            possession_radius=s.possession_radius,
+                            options=s.start.to_reset_options())
+        assert sp == keep
+
+
+def test_kickoff_options_are_validated():
+    with pytest.raises(ValueError, match="soccer_start_mix needs the soccer scenario"):
+        config_from_dict({"shared": {"start": {"soccer_start_mix": 0.5}}})
+    for bad in ({"ball_spot_weights": [1, 1]}, {"ball_spot_weights": [0, 0, 0]},
+                {"red_ball_share": 1.5}, {"near_ball_dist": 0.4}, {"opponent_ball_dist": 0.9},
+                {"upfield_share": -0.1}, {"soccer_start_mix": 2.0}):
+        with pytest.raises(ValueError):
+            soccer(shared={"start": bad})
+    s = soccer(shared={"start": KICKOFF}).shared
+    with pytest.raises(ValueError, match="soccer_speeds"):
+        sample_spawn(np.random.default_rng(0), scenario="soccer", n_blue=1, n_red=1,
+                     field_size=s.field_size, player_radius=s.player_radius,
+                     possession_radius=s.possession_radius, options=s.start.to_reset_options())
+
+
+def test_env_reports_a_kickoff_start_and_places_it():
+    env = make_env(soccer(shared={"n_blue": 2, "n_red": 2}))
+    try:
+        s, info = env.reset(seed=3)
+        assert "start_type" not in info  # the usual starts: nothing new in info (ICD §4)
+        s, info = env.reset(seed=3, options={**KICKOFF, "red_ball_share": 1.0})
+        assert info["start_type"] in (START_KICKOFF_RED, START_KICKOFF_RED_UPFIELD)
+        assert not any(p["has_possession"] for p in s["blue"] + s["red"])  # the ball is loose
+        ball = np.array(s["ball"]["pos"])
+        nearest = min(s["blue"] + s["red"], key=lambda p: np.linalg.norm(np.array(p["pos"]) - ball))
+        assert nearest in s["red"]
+    finally:
+        env.close()
+
+
+def test_summarize_by_start():
+    records = [EpisodeRecord(100, True, False, st, 1.0, outcome=o) for st, o in
+               (("free_ball", "win"), ("possession", "loss"), (START_KICKOFF_RED, "loss"),
+                (START_KICKOFF_RED, "win"), (START_KICKOFF_BLUE, "win"))]
+    out = summarize(records, by_start=True)
+    assert (out["n_normal"], out["win_rate_normal"], out["loss_rate_normal"]) == (2, 0.5, 0.5)
+    assert (out["n_kickoff_red"], out["win_rate_kickoff_red"]) == (2, 0.5)
+    assert (out["n_kickoff_blue"], out["win_rate_kickoff_blue"]) == (1, 1.0)
+    assert out["n_kickoff_red_upfield"] == 0 and math.isnan(out["win_rate_kickoff_red_upfield"])
+    assert "n_normal" not in summarize(records)  # only when asked (soccer runs)
+
+
+def test_soccer_training_logs_wins_by_start(tmp_path):
+    cfg = soccer(shared={"max_episode_steps": 30, "start": {**KICKOFF, "soccer_start_mix": 0.5}},
+                 rl={"ppo": {"rollout_steps": 128, "num_minibatches": 4, "update_epochs": 1}},
+                 run={"total_steps": 128, "eval_every": 1, "eval_episodes": 2})
+    out = train(cfg, tmp_path / "run", log=lambda _msg: None).out_dir
+    with open(out / "train.csv", newline="", encoding="utf-8") as f:
+        row = next(csv.DictReader(f))
+    counts = {st: int(row[f"ep_n_{st}"]) for st in ("normal", *KICKOFF_START_TYPES)}
+    assert sum(counts.values()) == int(row["ep_episodes"]) and counts["normal"] < sum(counts.values())
 ### END AI GENERATED

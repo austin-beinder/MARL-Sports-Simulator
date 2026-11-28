@@ -47,6 +47,10 @@
 #     oldest first; no behaviour change.
 #   - 2026-11-23: The progress lines show soccer's win / loss / draw rates.
 #     (Austin Beinder)
+#   - 2026-11-24: rl.ppo.lr_decay = "linear" anneals the lr to 0 over the run
+#     and logs it in train.csv's lr column. (Austin Beinder)
+#   - 2026-11-24: Soccer runs log win / loss rates per start type (kickoff
+#     layouts and the usual starts). (Austin Beinder)
 # ==============================================================================
 """Training loop (walk-through steps 0-6) and its command-line entry point.
 
@@ -167,6 +171,7 @@ def train(
 
     T = cfg.rl.ppo.rollout_steps
     n_iters = cfg.run.total_steps // T
+    by_start = cfg.shared.scenario == "soccer"  # AI GENERATED (2026-11-24): win / loss per start type
     log(
         f"[train] env={cfg.run.env} scenario={cfg.shared.scenario} {cfg.shared.n_blue}v{cfg.shared.n_red} "  # AI GENERATED (env=)
         f"critic={cfg.rl.critic_input} gamma={cfg.gamma:.4f} seed={cfg.run.seed} "
@@ -204,7 +209,7 @@ def train(
                     "iteration": iteration,
                     "env_steps": iteration * T,
                     "mode": "deterministic" if deterministic else "stochastic",
-                    **summarize(records),
+                    **summarize(records, by_start=by_start),  # AI GENERATED (2026-11-24: by_start)
                 }
                 eval_log.log(row)
                 log(_eval_line(row))
@@ -250,11 +255,18 @@ def train(
                     "adv_std_raw": float(buf.advantages.std()),  # before per-minibatch normalization (#23)
                     "explained_variance": explained_variance(buf.values, buf.returns),
                 }
+                ### AI GENERATED (2026-11-24: rl.ppo.lr_decay; the column only when it decays)
+                if cfg.rl.ppo.lr_decay == "linear":
+                    lr = cfg.rl.ppo.lr * (1.0 - (it - 1) / n_iters)  # lr at it 1, lr / n_iters last
+                    updater.set_lr(lr)
+                    pre["lr"] = lr
+                ### END AI GENERATED
                 upd = updater.update(buf, shuffle_rng)
                 row = {
                     "iteration": it,
                     "env_steps": it * T,
-                    **{f"ep_{k}": v for k, v in summarize(stats.episodes).items()},
+                    # AI GENERATED (2026-11-24: by_start)
+                    **{f"ep_{k}": v for k, v in summarize(stats.episodes, by_start).items()},
                     **pre,
                     **upd,
                     **cur,  # AI GENERATED (curriculum columns)
