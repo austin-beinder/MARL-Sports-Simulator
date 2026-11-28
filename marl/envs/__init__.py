@@ -11,6 +11,7 @@
 #   - 2026-10-31: Removed SHARED_SIM_ENVS: every PyBulletEnv now has its own
 #     simulation. (Austin Beinder)
 #   - 2026-11-23: The soccer scenario gets PyBulletSoccerEnv. (Austin Beinder)
+#   - 2026-11-23: The soccer scenario gets PyBulletSoccerEnv. (Austin Beinder)
 # Prompt summary: Implement Phase 3 of the issue #7 plan (RL layer + mock env).
 # Human review:   Pending review
 # ==============================================================================
