@@ -1,8 +1,8 @@
 {
   "suite": "silver",
-  "frozen": "2026-11-24",
-  "commit": "ce9bc62",
-  "reason": "#36 red_gain 2.0 -> 240 and #41's PyBullet contact-possession changes (PyBullet keepaway); #41's new config keys and CSV columns (all cases); add claim_ball and pass_practice_moving (#41's passing curriculum)",
+  "frozen": "2026-11-28",
+  "commit": "8929ac1 + uncommitted changes",
+  "reason": "Soccer PRs #44-#53: schema only for the 9 old cases (win/loss/draw columns, kickoff start options, lr_decay); new case soccer_2v2_kickoff (soccer 2v2, dribbling red, kickoff layouts)",
   "environment": {
     "python": "3.14.7",
     "numpy": "2.5.3",
@@ -30,7 +30,8 @@
     "goto_target_pybullet",
     "claim_ball_mock",
     "claim_ball_pybullet",
-    "pass_practice_moving_pybullet"
+    "pass_practice_moving_pybullet",
+    "soccer_2v2_kickoff_pybullet"
   ],
   "updates": [
     {
@@ -47,6 +48,11 @@
       "date": "2026-11-24",
       "commit": "ce9bc62",
       "reason": "#36 red_gain 2.0 -> 240 and #41's PyBullet contact-possession changes (PyBullet keepaway); #41's new config keys and CSV columns (all cases); add claim_ball and pass_practice_moving (#41's passing curriculum)"
+    },
+    {
+      "date": "2026-11-28",
+      "commit": "8929ac1 + uncommitted changes",
+      "reason": "Soccer PRs #44-#53: schema only for the 9 old cases (win/loss/draw columns, kickoff start options, lr_decay); new case soccer_2v2_kickoff (soccer 2v2, dribbling red, kickoff layouts)"
     }
   ]
 }
