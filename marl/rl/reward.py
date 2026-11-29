@@ -52,6 +52,11 @@
 #   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
 #     oldest first; no behaviour change.
 #   - 2026-11-28: Usage entries put in date order; no behaviour change.
+#   - 2026-11-28: The generic pbrs() term builder (backlog task 18): one
+#     potential-based term from one or more potentials phi(s, cfg), summed; the
+#     pbrs_ball_acquisition and pbrs_ball_to_goal terms are now
+#     pbrs(ball_potential) and pbrs(goal_potential), and ball_potential reads
+#     soccer from the config; no behaviour change.
 # ==============================================================================
 """RL-side reward module (design #14, #15). The env never computes rewards.
 
@@ -74,7 +79,9 @@ The ``pbrs_*`` shaping terms are potential-based: F = gamma * Phi(s') - Phi(s) (
 Russell 1999), with Phi(s') = 0 only when ``effective_terminal`` and the real
 Phi(s') at a truncation or a rollout cut (#15). Then every policy's values shift
 by exactly -Phi(s), so no advantage changes: shaping can speed up learning
-(through the critic's errors) but never changes what is optimal.
+(through the critic's errors) but never changes what is optimal. Each is built by ``pbrs(phi, ...)``
+from one or more potentials ``phi(s, cfg)`` (summed into Phi), so a new one is a potential function
+plus a ``SHAPING_TERMS`` entry (2026-11-28).
 
 * ``pbrs_ball_acquisition`` -- Phi = minus the distance (m) from the closest
   blue to a LOOSE ball; 0 while anyone holds it, so possession starts are
@@ -196,6 +203,7 @@ from marl.common.config import (
 # pylint: disable=unused-argument,redefined-outer-name
 
 Term = Callable[[dict, dict, dict, bool, bool, dict, Config], float]
+Potential = Callable[[dict, Config], float]  # Phi(s, cfg), for pbrs()
 
 
 def effective_terminal(terminated: bool, truncated: bool, horizon_mode: str) -> bool:
@@ -214,31 +222,42 @@ def goto_target(s, actions, s_next, effective_terminal, truncated, info, cfg) ->
     return -sum(dists) / len(dists)
 
 
-def ball_potential(s: dict, red_held_counts: bool = False) -> float:
+def pbrs(*potentials: Potential) -> Term:
+    """Build a potential-based shaping term from one or more potentials ``phi(s, cfg) -> float``.
+
+    The term is F = gamma * Phi(s') - Phi(s), with Phi the sum of ``potentials`` and Phi(s') = 0
+    at an effective terminal (#15). Over an episode it sums to gamma^L * Phi(s_L) - Phi(s_0) for
+    EVERY policy (the tests check it), so it can't change which policy is best. The term's coef
+    (its TOML entry) is applied by ``RewardModule``, like every term's. Give each potential its own
+    ``SHAPING_TERMS`` entry to weight it on its own; ``pbrs(a, b)`` puts both under one coef."""
+    if not potentials:
+        raise ValueError("pbrs needs at least one potential")
+
+    def term(s, actions, s_next, effective_terminal, truncated, info, cfg) -> float:
+        phi_next = 0.0 if effective_terminal else sum(p(s_next, cfg) for p in potentials)
+        return cfg.gamma * phi_next - sum(p(s, cfg) for p in potentials)
+
+    term.__name__ = term.__qualname__ = f"pbrs({', '.join(p.__name__ for p in potentials)})"
+    return term
+
+
+def ball_potential(s: dict, cfg: Config) -> float:
     """Phi(s) for ``pbrs_ball_acquisition``: minus the distance (m) from the CLOSEST
     blue to the ball while it is loose (ICD §5: no ``has_possession`` set), 0 while
     anyone holds it. Closest only: a team potential, so at N > 1 it doesn't pull
-    every teammate onto the ball. With ``red_held_counts`` (soccer, 2026-11-23) a ball a red
-    holds counts like a loose one: only a blue holder makes Phi 0."""
+    every teammate onto the ball. In soccer (2026-11-23) a ball a red holds counts like a
+    loose one: only a blue holder makes Phi 0.
+
+    Per unit coef, while the ball is loose and blue is d meters from it: a full-speed
+    step toward it earns about gamma * max_speed * dt_control (0.099 at the defaults)
+    on top of a drift of (1 - gamma) * d that every action gets (Phi < 0); a pickup
+    earns about possession_radius; red capturing the ball refunds +d."""
+    red_held_counts = cfg.shared.scenario == "soccer"  # AI GENERATED (2026-11-23)
     if any(p["has_possession"] for p in s["blue"]) or (
             not red_held_counts and any(p["has_possession"] for p in s["red"])):  # AI GENERATED
         return 0.0
     ball = s["ball"]["pos"]
     return -min(math.dist(b["pos"], ball) for b in s["blue"])
-
-
-def pbrs_ball_acquisition(s, actions, s_next, effective_terminal, truncated, info, cfg) -> float:
-    """F = gamma * Phi(s') - Phi(s), with Phi(s') = 0 at an effective terminal (#15).
-
-    Per unit coef, while the ball is loose and blue is d meters from it: a full-speed
-    step toward it earns about gamma * max_speed * dt_control (0.099 at the defaults)
-    on top of a drift of (1 - gamma) * d that every action gets (Phi < 0); a pickup
-    earns about possession_radius; red capturing the ball refunds +d. These cancel
-    over an episode: the discounted sum is gamma^L * Phi(s_L) - Phi(s_0) for EVERY
-    policy (a test checks it)."""
-    red_held = cfg.shared.scenario == "soccer"  # AI GENERATED (2026-11-23)
-    phi_next = 0.0 if effective_terminal else ball_potential(s_next, red_held)
-    return cfg.gamma * phi_next - ball_potential(s, red_held)
 
 
 ### AI GENERATED (2026-11-23: soccer)
@@ -251,19 +270,13 @@ def goal(s, actions, s_next, effective_terminal, truncated, info, cfg) -> float:
 def goal_potential(s: dict, cfg) -> float:
     """Phi(s) for ``pbrs_ball_to_goal``: minus the ball's distance (m) to the centre of red's
     goal (blue attacks east, x = Lx / 2), over the field length Lx: about -1 at blue's own goal,
-    0 in red's."""
+    0 in red's.
+
+    Per unit coef, a carry at full speed toward the goal earns about carry speed * dt_control / Lx
+    (0.005 at the defaults) a step. At a goal Phi(s') = 0, so a red goal refunds the ball's
+    distance (~1): small next to the goal's own -1 / (1 - gamma)."""
     length = cfg.shared.field_size[0]
     return -math.dist(s["ball"]["pos"][:2], (length / 2, 0.0)) / length
-
-
-def pbrs_ball_to_goal(s, actions, s_next, effective_terminal, truncated, info, cfg) -> float:
-    """F = gamma * Phi(s') - Phi(s), Phi(s') = 0 at an effective terminal (#15). Per unit coef, a
-    carry at full speed toward the goal earns about carry speed * dt_control / Lx (0.005 at the
-    defaults) a step. At a goal Phi(s') = 0, so a red goal refunds the ball's distance (~1): small
-    next to the goal's own -1 / (1 - gamma). Over an episode it sums to gamma^L Phi(s_L) - Phi(s_0)
-    for every policy, so it can't change which policy is best."""
-    phi_next = 0.0 if effective_terminal else goal_potential(s_next, cfg)
-    return cfg.gamma * phi_next - goal_potential(s, cfg)
 ### END AI GENERATED
 
 
@@ -722,7 +735,7 @@ BASE_TERMS: dict[str, Term] = {
     "goal": goal,  # AI GENERATED (2026-11-23)
 }
 SHAPING_TERMS: dict[str, Term] = {
-    "pbrs_ball_acquisition": pbrs_ball_acquisition,
+    "pbrs_ball_acquisition": pbrs(ball_potential),
     "pass_progress": pass_progress,  # AI GENERATED (2026-11-08)
     "pass_completed": pass_completed,  # AI GENERATED (2026-11-08)
     "kicker_clearance": kicker_clearance,  # AI GENERATED (2026-11-11)
@@ -730,7 +743,7 @@ SHAPING_TERMS: dict[str, Term] = {
     "call_accuracy": call_accuracy,  # AI GENERATED (2026-11-13)
     "call_yield": call_yield,  # AI GENERATED (2026-11-14)
     "dead_ball": dead_ball,  # AI GENERATED (2026-11-14)
-    "pbrs_ball_to_goal": pbrs_ball_to_goal,  # AI GENERATED (2026-11-23)
+    "pbrs_ball_to_goal": pbrs(goal_potential),  # AI GENERATED (2026-11-23)
     "pbrs_red_distance": _deferred("pbrs_red_distance", "#15"),
 }
 
