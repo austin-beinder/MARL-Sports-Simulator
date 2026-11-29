@@ -34,6 +34,10 @@
 #   - 2026-11-28: Imports from marl.reporting (the reporting modules moved
 #     there); no behaviour change.
 #     Usage entries put in date order.
+#   - 2026-11-28: A plain train.py soccer run is one stage and gets only its
+#     soccer figure; a folder that is no run is refused; the curriculum
+#     figures are PNG only now; the soccer figure's start-type panel only
+#     with kickoff starts, drawing the types that occurred (backlog task 19).
 # ==============================================================================
 """Tests for the figures (marl/reporting/plots.py), on synthetic run directories.
 
@@ -54,6 +58,7 @@ import numpy as np
 import pytest
 
 from marl.common.config import config_to_dict, load_config
+from marl.reporting import plots as plots_module  # AI GENERATED (2026-11-28): to stub _save
 from marl.reporting.manifest import load_manifest
 from marl.reporting.plots import (
     CONTEXT,
@@ -67,6 +72,7 @@ from marl.reporting.plots import (
     fig_catch_stages,  # AI GENERATED (2026-11-13)
     fig_soccer_stages,  # AI GENERATED (2026-11-23)
     _episode_weighted_mean,  # AI GENERATED (2026-11-23)
+    is_plain_run,  # AI GENERATED (2026-11-28)
     fig_curves,
     main,
     mean_std,
@@ -461,7 +467,8 @@ def test_curriculum_figures_are_written(tmp_path):
     out = tmp_path / "figures"
     assert main(["--curriculum", str(run), "--out", str(out)]) == 0
     for name in ("curriculum_x_seed0_progress", "curriculum_x_seed0_catch"):
-        assert (out / f"{name}.png").exists() and (out / f"{name}.pdf").exists()
+        assert (out / f"{name}.png").exists()
+    assert not list(out.glob("*.pdf"))  # AI GENERATED (2026-11-28): PNG only, like every figure
     # the report figures aren't made
     assert "results_tables.md" not in {p.name for p in out.iterdir()}
 
@@ -490,6 +497,74 @@ def test_soccer_figure_only_for_soccer_stages(tmp_path):
     out = tmp_path / "figures"
     assert main(["--curriculum", str(run), "--out", str(out)]) == 0
     assert (out / "curriculum_x_seed0_soccer.png").exists()
+
+
+### AI GENERATED (2026-11-28: a plain train.py run in the stage figures)
+def fake_plain_soccer_run(root):
+    """A plain train.py soccer run: train.csv, eval.csv and config.json at the top, unfinished."""
+    run = root / "soccer_2v2_pybullet_seed99"
+    (run / "checkpoints").mkdir(parents=True)
+    shared = {"physics_dt": 1 / 240, "control_k": 12, "max_episode_steps": 600, "n_blue": 2,
+              "n_red": 2, "red_max_speed": 2.0, "scenario": "soccer",
+              "soccer": {"red_policy": "dribble"}}
+    (run / "config.json").write_text(json.dumps({"shared": shared, "run": {"total_steps": 8192}}))
+    write_csv(run / "train.csv", [
+        {"iteration": i, "env_steps": 2048 * i, "ep_len_mean": 200, "ep_episodes": 4,
+         "ep_win_rate": 0.25, "ep_loss_rate": 0.5, "ep_draw_rate": 0.25,
+         "reward_mean_unscaled": -0.5, "reward_shaping_mean_unscaled": 0.01}
+        for i in range(1, 4)])
+    write_csv(run / "eval.csv", [
+        {"iteration": 0, "env_steps": 0, "mode": mode, "len_mean": 180, "win_rate": 0.0,
+         "loss_rate": 1.0, "draw_rate": 0.0}
+        for mode in ("stochastic", "deterministic")])
+    return run
+
+
+def test_a_plain_run_is_one_stage(tmp_path):
+    run = fake_plain_soccer_run(tmp_path)
+    assert is_plain_run(run) and not is_plain_run(fake_curriculum(tmp_path))
+    [(d, stage, cfg)] = curriculum_stages(run)
+    assert d == run and stage == {"name": "run", "total_steps": 8192}
+    assert cfg["shared"]["scenario"] == "soccer"
+    (run / "train.csv").write_text("iteration,env_steps\n", encoding="utf-8")  # no rows yet
+    assert not curriculum_stages(run)
+
+
+def test_a_plain_soccer_run_gets_only_the_soccer_figure(tmp_path):
+    run = fake_plain_soccer_run(tmp_path)
+    out = tmp_path / "figures"
+    assert main(["--curriculum", str(run), "--out", str(out)]) == 0
+    assert {p.name for p in out.iterdir()} == {f"{run.name}_soccer.png"}
+
+
+def test_soccer_start_panel_only_with_kickoff_starts(tmp_path, monkeypatch):
+    seen = {}
+
+    def keep(fig, out_dir, name):
+        legend = fig.axes[-1].get_legend()
+        seen.update(panels=len(fig.axes), labels=[t.get_text() for t in legend.get_texts()])
+        plt.close(fig)
+        return out_dir / f"{name}.png"
+
+    monkeypatch.setattr(plots_module, "_save", keep)
+    run = fake_plain_soccer_run(tmp_path)
+    train = run / "train.csv"
+    starts = ("normal", "kickoff_blue", "kickoff_red", "kickoff_red_upfield")
+    rows = [{**r, **{f"ep_n_{st}": 0 for st in starts}, **{f"ep_win_rate_{st}": "" for st in starts},
+             "ep_n_normal": 4, "ep_win_rate_normal": 0.25} for r in _read_rows(train)]
+    write_csv(train, rows)
+    fig_soccer_stages(run, tmp_path)
+    assert seen["panels"] == 4  # usual starts only: the panel would repeat the top one
+    write_csv(train, [{**r, "ep_n_kickoff_red": 2, "ep_win_rate_kickoff_red": 0.5} for r in rows])
+    fig_soccer_stages(run, tmp_path)
+    assert seen["panels"] == 5  # a kickoff start occurred: only the types that did are drawn
+    assert seen["labels"] == ["usual starts", "kickoff, red on the ball"]
+
+
+def test_curriculum_refuses_a_folder_that_is_no_run(tmp_path):
+    with pytest.raises(SystemExit):
+        main(["--curriculum", str(tmp_path), "--out", str(tmp_path / "figures")])
+### END AI GENERATED
 
 
 def _read_rows(path):

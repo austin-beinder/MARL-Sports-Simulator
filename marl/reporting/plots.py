@@ -66,6 +66,12 @@
 #     results re-export and a false cell-var-from-loop, two dict literals;
 #     no behaviour change.
 #     Usage entries put in date order.
+#   - 2026-11-28: --curriculum (and curriculum_stages) also take a plain
+#     train.py run, as a one-stage run named "run", so a soccer run gets
+#     <run>_soccer (backlog task 19); is_plain_run. Every figure is PNG only
+#     now (the curriculum figures' PDFs dropped: _save's pdf flag). The
+#     soccer figure's start-type panel appears only when a kickoff start
+#     occurred, and draws only the start types that did.
 # ==============================================================================
 """Report figures. Reads only CSVs that training, ``scripts/evaluate.py`` and
 ``scripts/calibrate.py`` already wrote, so making figures never re-runs anything.
@@ -418,11 +424,9 @@ def _keepaway_refs(ax, baselines: dict[str, dict[str, float]] | None, key: str) 
     return refs
 
 
-def _save(fig, out_dir: Path, name: str, pdf: bool = False) -> Path:
-    path = out_dir / f"{name}.png"
+def _save(fig, out_dir: Path, name: str) -> Path:
+    path = out_dir / f"{name}.png"  # PNG only (2026-11-28: the curriculum figures' PDFs dropped too)
     fig.savefig(path, dpi=200, metadata={"Software": None})  # no version stamp: fewer byte changes
-    if pdf:  # AI GENERATED (2026-11-23): curriculum figures also go out as PDF (scripts/README.md)
-        fig.savefig(out_dir / f"{name}.pdf", metadata={"Creator": None, "Producer": None})  # AI GENERATED
     plt.close(fig)
     return path
 
@@ -842,8 +846,11 @@ def curriculum_stages(run_dir: str | Path) -> list[tuple[Path, dict[str, Any], d
     """The stages of the run's latest attempt, in order: (folder, its table in the run's
     curriculum.toml, its config.json). Stops at the first stage with no training rows yet, or whose
     train.csv is older than the previous stage's: a ``--start-at`` restart can leave the old later
-    stages on disk until it gets to them."""
+    stages on disk until it gets to them. A plain train.py run (no curriculum.toml) is one stage,
+    named "run"."""
     run_dir = Path(run_dir)
+    if is_plain_run(run_dir):  # AI GENERATED (2026-11-28: plain train.py runs)
+        return _plain_run_stage(run_dir)  # AI GENERATED
     spec = tomllib.loads((run_dir / "curriculum.toml").read_text(encoding="utf-8"))["stage"]
     stages, newest = [], 0.0
     for k, stage in enumerate(spec, 1):
@@ -854,6 +861,23 @@ def curriculum_stages(run_dir: str | Path) -> list[tuple[Path, dict[str, Any], d
         newest = train.stat().st_mtime
         stages.append((d, stage, json.loads((d / "config.json").read_text(encoding="utf-8"))))
     return stages
+
+
+### AI GENERATED (2026-11-28: plain train.py runs in the stage figures)
+def is_plain_run(run_dir: str | Path) -> bool:
+    """A plain train.py run folder: train.csv at the top, no curriculum.toml."""
+    run_dir = Path(run_dir)
+    return not (run_dir / "curriculum.toml").exists() and (run_dir / "train.csv").exists()
+
+
+def _plain_run_stage(run_dir: Path) -> list[tuple[Path, dict[str, Any], dict[str, Any]]]:
+    """A plain run as a curriculum's one stage: the folder, a stage table with its step cap (from
+    config.json), and its config. Empty while it has no training rows."""
+    if not read_csv(run_dir / "train.csv"):
+        return []
+    cfg = json.loads((run_dir / "config.json").read_text(encoding="utf-8"))
+    return [(run_dir, {"name": "run", "total_steps": cfg["run"]["total_steps"]}, cfg)]
+### END AI GENERATED
 
 
 def _stage_data(d: Path) -> tuple[list[dict[str, str]], list[dict[str, str]], bool]:
@@ -973,7 +997,7 @@ def fig_curriculum(run_dir: str | Path, out_dir: Path) -> Path:
     axes[2].set_ylabel("reward per step, unscaled\n(10-iteration mean)")
     axes[2].set_xlabel("env steps across the run (thousands)")
     fig.suptitle(run_dir.name, fontsize=11)
-    return _save(fig, out_dir, f"{run_dir.name}_progress", pdf=True)
+    return _save(fig, out_dir, f"{run_dir.name}_progress")
 
 
 def fig_catch_stages(run_dir: str | Path, out_dir: Path) -> Path | None:
@@ -1028,7 +1052,7 @@ def fig_catch_stages(run_dir: str | Path, out_dir: Path) -> Path | None:
     axes[2].set_xlabel("env steps in the pass practice stages (thousands)")
     axes[2].legend(loc="best", fontsize=8)
     fig.suptitle(f"{run_dir.name}: pass practice stages", fontsize=11)
-    return _save(fig, out_dir, f"{run_dir.name}_catch", pdf=True)
+    return _save(fig, out_dir, f"{run_dir.name}_catch")
 ### END AI GENERATED
 
 
@@ -1063,8 +1087,11 @@ def fig_soccer_stages(run_dir: str | Path, out_dir: Path) -> Path | None:
     if not stages:
         return None
     # AI GENERATED (2026-11-24): a fifth panel, win rate by start type, once a stage logs it
-    by_start = any(_stage_data(d)[0] and "ep_n_normal" in _stage_data(d)[0][0]
-                   for d, _, _ in stages)
+    ### AI GENERATED (2026-11-28): only the start types that occurred, and only if a kickoff did
+    starts = [(st, color) for st, color in START_SERIES
+              if any(np.nansum(_nan_col(_stage_data(d)[0], f"ep_n_{st}")) > 0 for d, _, _ in stages)]
+    by_start, labelled = any(st != "normal" for st, _ in starts), set()
+    ### END AI GENERATED
     fig, axes = plt.subplots(5 if by_start else 4, 1, figsize=(10, 13.5 if by_start else 11),
                              sharex=True, layout="constrained")
     off, smooth_n = 0.0, 10
@@ -1095,10 +1122,13 @@ def fig_soccer_stages(run_dir: str | Path, out_dir: Path) -> Path | None:
                      color=SERIES_2, label="shaping" if first else None)
         ### AI GENERATED (2026-11-24): win rate per start type (fewer episodes each: 20 iterations)
         if by_start:
-            for st, color in START_SERIES:
+            for st, color in starts:  # AI GENERATED (2026-11-28: was every START_SERIES)
                 axes[4].plot(x, _episode_weighted_mean(_nan_col(train, f"ep_win_rate_{st}"),
                                                        _nan_col(train, f"ep_n_{st}"), 2 * smooth_n),
-                             color=color, label=START_LABELS[st] if first else None)
+                             color=color,
+                             # AI GENERATED (2026-11-28): label each type once, in its first stage
+                             label=None if st in labelled else START_LABELS[st])
+                labelled.add(st)  # AI GENERATED
         ### END AI GENERATED
         team =f"{sh['n_blue']}v{sh['n_red']}"
         red = (sh.get("soccer") or {}).get("red_policy", "chase") if sh["n_red"] else ""
@@ -1133,7 +1163,7 @@ def fig_soccer_stages(run_dir: str | Path, out_dir: Path) -> Path | None:
     axes[-1].set_xlabel("env steps in the soccer stages (thousands)")
     ### END AI GENERATED
     fig.suptitle(f"{run_dir.name}: soccer (blue's wins, losses and draws)", fontsize=11)
-    return _save(fig, out_dir, f"{run_dir.name}_soccer", pdf=True)
+    return _save(fig, out_dir, f"{run_dir.name}_soccer")
 ### END AI GENERATED
 
 
@@ -1225,7 +1255,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                          "runs/curriculum_passing_3v1_pybullet_seed0: plot their "
                          "progress (<run>_progress, plus <run>_catch if they have pass practice "
                          "stages and <run>_soccer if they have soccer stages) into --out "
-                         f"(default: {CURRICULUM_OUT}/) instead of a record")
+                         f"(default: {CURRICULUM_OUT}/) instead of a record. A plain train.py "  # AI GENERATED
+                         "run folder counts as one stage (its <run>_soccer or <run>_catch only)")  # AI GENERATED
     ### END AI GENERATED
     args = ap.parse_args(argv)
     ### AI GENERATED (2026-11-23): --curriculum moved here from a stray main() a merge left behind
@@ -1236,10 +1267,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         out = args.out or CURRICULUM_OUT
         out.mkdir(parents=True, exist_ok=True)
         for run in args.curriculum:
-            for path in (fig_curriculum(run, out), fig_catch_stages(run, out),
-                         fig_soccer_stages(run, out)):  # AI GENERATED (2026-11-23: soccer)
-                if path is not None:
-                    print(f"[plot] {path}")
+            ### AI GENERATED (2026-11-28): a plain train.py run gets the scenario figures only
+            plain = is_plain_run(run)
+            if not plain and not (run / "curriculum.toml").exists():
+                ap.error(f"{run}: neither a curriculum run (curriculum.toml) nor a train.py run (train.csv)")
+            made = [path for path in ([] if plain else [fig_curriculum(run, out)])
+                    + [fig_catch_stages(run, out), fig_soccer_stages(run, out)]  # AI GENERATED (2026-11-23: soccer)
+                    if path is not None]
+            for path in made:
+                print(f"[plot] {path}")
+            if plain and not made:
+                print(f"[plot] {run}: no soccer or pass practice rows to plot "
+                      "(keep-away runs: --arm)", file=sys.stderr)
+            ### END AI GENERATED
         return 0
     ### END AI GENERATED
     if args.arm and args.manifest:

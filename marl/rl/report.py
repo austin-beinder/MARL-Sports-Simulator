@@ -22,6 +22,9 @@
 #     and Human review lines; Usage entries in date order; folded the
 #     function-level citations into this header; its PowerShell glob note kept
 #     as a plain comment; no behaviour change.
+#   - 2026-11-28: Soccer tables (and the printed table) add blue's win / loss
+#     / draw rates, mean and seed spread; other scenarios' tables are
+#     unchanged (backlog task 19).
 # ==============================================================================
 """The evaluation table for the report (design #23).
 
@@ -38,7 +41,8 @@ deviation across seeds; scripted baselines don't depend on the training seed, so
 they are evaluated once (seed spread = NaN).
 
 Each row also measures the race for the loose ball in free-ball starts (pickup
-rate, closing speed, alignment; ``RaceTracker``) on those same episodes.
+rate, closing speed, alignment; ``RaceTracker``) on those same episodes. Soccer
+tables also give blue's win, loss and draw rates.
 ``--checkpoint`` evaluates an earlier checkpoint instead of ``final.pt``.
 """
 
@@ -68,6 +72,8 @@ METRICS = (
     "len_mean", "len_mean_possession", "len_mean_free_ball", "frac_truncated", "mean_reward",
     "pickup_rate", "approach_m_per_step", "approach_alignment",
 )
+# AI GENERATED (2026-11-28): soccer tables add blue's outcomes (keep-away tables keep their columns)
+OUTCOMES = ("win_rate", "loss_rate", "draw_rate")
 FINAL = "final.pt"
 
 
@@ -121,15 +127,19 @@ def evaluate_runs(
         records = run_episodes(make_env(cfg0), policy, cfg0, reward_fn, seeds, tracker)  # AI GENERATED (was cfg0.shared)
         per_run.append({"policy": name, "seed": nan, "run": "", "pbrs_coef": nan, "env_steps": nan,
                                 **summarize(records), **summarize_races(tracker.records)})
-    return per_run, aggregate(per_run, cfg0.shared.max_episode_steps)
+    return per_run, aggregate(per_run, cfg0.shared.max_episode_steps,
+                              outcomes=cfg0.shared.scenario == "soccer")  # AI GENERATED (2026-11-28)
 
 
-def aggregate(per_run: Sequence[dict[str, Any]], max_steps: int) -> list[dict[str, Any]]:
+def aggregate(per_run: Sequence[dict[str, Any]], max_steps: int,
+              outcomes: bool = False) -> list[dict[str, Any]]:
+    """The table: each policy's metrics, mean and spread over training seeds. ``outcomes`` (soccer)
+    adds blue's win / loss / draw rates."""
     table = []
     for policy in dict.fromkeys(r["policy"] for r in per_run):  # first-seen order
         rows = [r for r in per_run if r["policy"] == policy]
         out: dict[str, Any] = {"policy": policy, "n_seeds": len(rows)}
-        for m in METRICS:
+        for m in METRICS + (OUTCOMES if outcomes else ()):  # AI GENERATED (2026-11-28: outcomes)
             vals = np.array([r[m] for r in rows], dtype=float)
             out[m] = float(np.mean(vals))  # NaN if a start type never occurred
             out[f"{m}_seed_std"] = float(np.std(vals, ddof=1)) if len(vals) > 1 else float("nan")
@@ -143,14 +153,18 @@ def _fmt(x: float, spec: str) -> str:
 
 
 def format_table(table: Sequence[dict[str, Any]]) -> str:
+    outcomes = bool(table) and "win_rate" in table[0]  # AI GENERATED (2026-11-28: soccer)
     lines = [f"{'policy':<18} {'seeds':>5} | {'len':>6} {'+/-':>5} | {'poss':>6} {'free':>6} | {'trunc':>5} | "
-             f"{'r/step':>7} | {'pickup':>6} {'closing':>7}"]
+             f"{'r/step':>7} | {'pickup':>6} {'closing':>7}"
+             + (f" | {'win':>4} {'loss':>4} {'draw':>4}" if outcomes else "")]  # AI GENERATED
     for r in table:
         lines.append(
             f"{r['policy']:<18} {r['n_seeds']:>5} | {_fmt(r['len_mean'], '6.1f')} {_fmt(r['len_mean_seed_std'], '5.1f')} | "
             f"{_fmt(r['len_mean_possession'], '6.1f')} {_fmt(r['len_mean_free_ball'], '6.1f')} | "
             f"{_fmt(r['frac_truncated'], '5.0%')} | {_fmt(r['mean_reward'], '+7.3f')} | "
             f"{_fmt(r['pickup_rate'], '6.0%')} {_fmt(r['approach_m_per_step'], '7.4f')}"
+            # AI GENERATED (2026-11-28): soccer's outcomes
+            + (" | " + " ".join(_fmt(r[m], "4.0%") for m in OUTCOMES) if outcomes else "")
         )
     return "\n".join(lines)
 
