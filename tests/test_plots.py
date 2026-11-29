@@ -21,6 +21,8 @@
 #     stage is left out; no catch figure without pass practice stages). Pylint
 #     cleanup: wrapped lines over 100 characters and dropped an unused capsys
 #     fixture argument; no behaviour change. (Austin Beinder)
+#   - 2026-11-23: The soccer curriculum figure (<run>_soccer) and its
+#     episode-weighted win / loss / draw mean. (Austin Beinder)
 #   - 2026-11-25: Unused unpacked values replaced with _ (pylint cleanup,
 #     backlog task 13). Citation cleanup (backlog task 9): one Usage entry per
 #     PR, oldest first; added the module docstring; no behaviour change.
@@ -29,10 +31,11 @@
 #     since labels no longer leave the axes; the close-pair test checks the
 #     split by position, since 3+ ends now center their labels first (backlog
 #     task 16).
-#   - 2026-11-23: The soccer curriculum figure (<run>_soccer) and its
-#     episode-weighted win / loss / draw mean. (Austin Beinder)
+#   - 2026-11-28: Imports from marl.reporting (the reporting modules moved
+#     there); no behaviour change.
+#     Usage entries put in date order.
 # ==============================================================================
-"""Tests for the figures (marl/plots.py), on synthetic run directories.
+"""Tests for the figures (marl/reporting/plots.py), on synthetic run directories.
 
 Every figure kind renders from a manifest (PNG only, with its table view), missing tables skip
 their figures, up to 9 arms and mixed schedules share a figure, colors follow the arm label, the
@@ -51,8 +54,8 @@ import numpy as np
 import pytest
 
 from marl.common.config import config_to_dict, load_config
-from marl.manifest import load_manifest
-from marl.plots import (
+from marl.reporting.manifest import load_manifest
+from marl.reporting.plots import (
     CONTEXT,
     PALETTE,
     Series,

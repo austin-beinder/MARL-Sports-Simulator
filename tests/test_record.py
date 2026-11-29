@@ -15,8 +15,10 @@
 #   - 2026-11-25: Citation cleanup (backlog task 9): dropped the Prompt summary
 #     and Human review lines; one Usage entry per PR, oldest first; added the
 #     module docstring; no behaviour change.
+#   - 2026-11-28: Imports from marl.reporting (the reporting modules moved
+#     there); no behaviour change.
 # ==============================================================================
-"""Tests for freezing a results record (marl/record.py, scripts/freeze.py).
+"""Tests for freezing a results record (marl/reporting/record.py, scripts/freeze.py).
 
 The manifest-driven copy into data/ (mirrored as under runs/), rewriting only the unfrozen path
 strings, the provenance stamp (git_revision ignores untracked files), validation before any
@@ -29,9 +31,9 @@ import subprocess
 
 import pytest
 
-from marl.manifest import load_manifest
-from marl.record import freeze, git_revision, main
-from marl.results import table_path_for
+from marl.reporting.manifest import load_manifest
+from marl.reporting.record import freeze, git_revision, main
+from marl.reporting.results import table_path_for
 from tests.test_plots import fake_run, fake_table
 
 MANIFEST = """# My golden record. This comment must survive freezing.

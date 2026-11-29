@@ -33,6 +33,10 @@ Usage:
     renamed golden_1v1_initial/; tests/test_golden.py guards every golden*
     folder); the team-size record; scripts queue_runs.py and
     plot_team_size.py. (JC Stinson III)
+  - 2026-11-28: Repaired the soccer merges: two lost lines back
+    (soccer_1v1.toml in Layout, its runner command) and four repeated lines
+    or phrases removed. Layout: the reporting modules' own row,
+    marl/reporting/. (JC Stinson III)
 -->
 
 # AGENTS.md
@@ -56,8 +60,9 @@ built in the PyBullet env only (`rl.kick_enabled = true`, which needs
 | `marl/common/` | Config schema + TOML loading (`config.py`), spawn sampling (`spawn.py`). Torch-free. |
 | `marl/envs/` | `make_env` selector, `MockEnv` (pure-numpy ICD env), `PyBulletEnv` (ICD adapter around `KeepAwayEnv`), `PyBulletSoccerEnv` (its subclass around `SoccerEnv`) |
 | `marl/rl/` | PPO: networks, rollout, buffer, GAE, rewards, observations, training loop, evaluation, checkpoints, CSV logging |
-| `marl/` (top level) | `baselines.py` (random/still/flee/oracle), `calibrate.py`, `watch.py`; reporting: `results.py` (reads runs), `plots.py` (figures), `manifest.py` + `record.py` (results records), `regression.py` (the silver regression harness) |
-| `curriculum/` | Curriculum training: `runner.py` (everything) and curriculum TOMLs such as `keepaway_1v1.toml` |
+| `marl/` (top level) | `baselines.py` (random/still/flee/oracle), `calibrate.py`, `watch.py` |
+| `marl/reporting/` | `results.py` (reads runs), `plots.py` (figures), `manifest.py` + `record.py` (results records), `regression.py` (the silver regression harness) |
+| `curriculum/` | Curriculum training: `runner.py` (everything) and curriculum TOMLs such as `keepaway_1v1.toml`, `soccer_1v1.toml` |
 | `scripts/` | Thin CLI wrappers: `train.py`, `evaluate.py`, `watch.py`, `calibrate.py`, `plot.py`, `freeze.py` (freeze a results record), `regress.py` (regression check), `plot_episode_length.py`, `plot_team_size.py` (ad-hoc team-size figures for a record; see `scripts/README.md`), `queue_runs.py` (a restartable queue of `train.py` jobs, a few at a time) |
 | `configs/` | Experiment configs: `keepaway_1v1.toml` (+ `_pbrs`), `goto_target.toml`, `soccer_1v0.toml`, `soccer_1v1.toml`, `claim_ball.toml`, `pass_practice_moving.toml` |
 | `results/` | Frozen, committed results records: the for-score PyBullet results, one `golden_<set>/` per experiment set (`golden_1v1_initial/` = golden v2, keep-away 1v1 survival vs PBRS; `golden_teams_and_goto_ball_warm_starts/`, keep-away 1v1-3v3 with kicking, from scratch vs a goto_target warm start, plus `figures_adhoc/`); `archive/golden_v1/` (the midterm mock results, legacy); `tests/test_golden.py` guards every `golden*/` folder in both places. And `silver/` (the regression record) |
@@ -394,7 +399,7 @@ configs/*.toml -> marl.common.config.Config
   velocity unit in every observation and the action scale.
 - Both envs support `keepaway`, `goto_target` and `claim_ball` and any team sizes the config
   allows; only `PyBulletEnv` runs `passing_drill`, `pass_practice` and
-  `pass_practice_moving`, and only `PyBulletSoccerEnv` runs `soccer`, and only `PyBulletSoccerEnv` runs `soccer`. Only `PyBulletEnv` kicks; `MockEnv` raises on a kick it would have
+  `pass_practice_moving`, and only `PyBulletSoccerEnv` runs `soccer`. Only `PyBulletEnv` kicks; `MockEnv` raises on a kick it would have
   to apply. `PyBulletEnv` also needs `physics_dt = 1/240` (pybullet's fixed
   time step).
 
@@ -406,10 +411,10 @@ Run from the repo root with the venv active.
 python scripts/train.py --config configs/keepaway_1v1.toml --env pybullet --seed 0
 python scripts/train.py --config configs/goto_target.toml          # mock env (add --env pybullet for the sim)
 python scripts/train.py --config configs/soccer_1v0.toml --seed 0  # soccer, empty net (PyBullet)
-python scripts/train.py --config configs/soccer_1v0.toml --seed 0  # soccer, empty net (PyBullet)
 python curriculum/runner.py curriculum/keepaway_1v1.toml --seed 0  # PyBullet only (it kicks)
 python curriculum/runner.py curriculum/passing_3v1.toml --seed 0   # the passing drill, then 3v1
 python curriculum/runner.py curriculum/passing_3v1.toml --seed 0 --start-at 3 --overwrite  # keep stages 1-2
+python curriculum/runner.py curriculum/soccer_1v1.toml --seed 0    # soccer 1v1, from keepaway_1v1's free_ball
 python scripts/evaluate.py runs/keepaway_1v1_pybullet_seed0
 python scripts/watch.py runs/keepaway_1v1_pybullet_seed0           # newest checkpoint in the GUI
 python scripts/watch.py --baseline flee
@@ -418,7 +423,6 @@ python scripts/plot.py
 python scripts/regress.py                                          # regression check vs results/silver (~3 min)
 python scripts/plot.py --curriculum runs/curriculum_passing_3v1_pybullet_seed0  # a curriculum run's progress (scripts/README.md)
 python pybulletGame/keep_away_env.py                               # play blue with the on-screen joystick
-python pybulletGame/soccer_env.py                                  # the same, playing soccer
 python pybulletGame/soccer_env.py                                  # the same, playing soccer
 ```
 
@@ -464,9 +468,6 @@ python -m unittest discover -s pybulletGame/tests -p "*_test.py" -t pybulletGame
     - a re-run after the `--update` comes back `IDENTICAL` (the case is
       deterministic).
 - `pytest` covers `tests/` only (`pyproject.toml`). It takes about 2 minutes.
-  The 11 skips are expected: the kick-with-possession conformance test on the
-  mock, which doesn't kick, and 10 conformance tests the soccer adapter
-  sits out (red possession isn't terminal there, and it runs no goto_target).
   The 11 skips are expected: the kick-with-possession conformance test on the
   mock, which doesn't kick, and 10 conformance tests the soccer adapter
   sits out (red possession isn't terminal there, and it runs no goto_target).

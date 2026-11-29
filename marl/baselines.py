@@ -11,15 +11,16 @@
 #   - 2026-11-08: passing_drill, pass_practice and pass_practice_moving offer
 #     only random and still. Pylint cleanup: wrapped lines over 100 characters;
 #     no behaviour change. (Austin Beinder)
-#   - 2026-11-24: claim_ball offers random and still too; it fell through to the
-#     goto_target oracle, so evaluate.py crashed on claim_ball runs. Citation
-#     cleanup (backlog task 9): one Usage entry per PR, oldest first; no
-#     behaviour change.
 #   - 2026-11-23: Soccer offers random, still and dribble, a scripted
 #     "get the ball, run it into red's goal" reference. (Austin Beinder)
 #   - 2026-11-23: DribblePolicy uses GoalSpec.dribble_waypoint, the rule red's
 #     in-game "dribble" policy shares; no behaviour change
 #     (docs/red_dribble_plan.md). (Austin Beinder)
+#   - 2026-11-24: claim_ball offers random and still too; it fell through to the
+#     goto_target oracle, so evaluate.py crashed on claim_ball runs. Citation
+#     cleanup (backlog task 9): one Usage entry per PR, oldest first; no
+#     behaviour change.
+#   - 2026-11-28: Usage entries put in date order; no behaviour change.
 # ==============================================================================
 """Scripted baseline policies (design #23) and the goto_target oracle.
 

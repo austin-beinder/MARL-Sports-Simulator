@@ -43,14 +43,15 @@
 #     cleanup: wrapped lines over 100 characters, and the nan checks use
 #     math.isnan instead of comparing a value with itself; no behaviour change.
 #     (Austin Beinder)
-#   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
-#     oldest first; no behaviour change.
 #   - 2026-11-23: The progress lines show soccer's win / loss / draw rates.
 #     (Austin Beinder)
 #   - 2026-11-24: rl.ppo.lr_decay = "linear" anneals the lr to 0 over the run
 #     and logs it in train.csv's lr column. (Austin Beinder)
 #   - 2026-11-24: Soccer runs log win / loss rates per start type (kickoff
 #     layouts and the usual starts). (Austin Beinder)
+#   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
+#     oldest first; no behaviour change.
+#   - 2026-11-28: Usage entries put in date order; no behaviour change.
 # ==============================================================================
 """Training loop (walk-through steps 0-6) and its command-line entry point.
 

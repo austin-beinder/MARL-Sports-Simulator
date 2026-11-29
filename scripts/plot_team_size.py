@@ -9,6 +9,8 @@
 #     normalized between untrained and flee, free-ball races won, kicks and
 #     passes per episode; scratch vs goto warm start), read from the record's
 #     frozen data (backlog task 16).
+#   - 2026-11-28: Imports from marl.reporting (the reporting modules moved
+#     there); no behaviour change.
 # ==============================================================================
 """Ad-hoc figures that compare team sizes, for a team-size results record.
 
@@ -46,9 +48,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import matplotlib.pyplot as plt  # noqa: E402  pylint: disable=wrong-import-position
 
-from marl.manifest import load_manifest  # noqa: E402  pylint: disable=wrong-import-position
-from marl.plots import CONTEXT, INK, INK_2, apply_style, assign_colors  # noqa: E402  pylint: disable=wrong-import-position
-from marl.results import read_csv  # noqa: E402  pylint: disable=wrong-import-position
+from marl.reporting.manifest import load_manifest  # noqa: E402  pylint: disable=wrong-import-position
+from marl.reporting.plots import CONTEXT, INK, INK_2, apply_style, assign_colors  # noqa: E402  pylint: disable=wrong-import-position
+from marl.reporting.results import read_csv  # noqa: E402  pylint: disable=wrong-import-position
 
 RECORD = Path("results/golden_teams_and_goto_ball_warm_starts")
 SIZES = ("1v1", "2v1", "2v2", "3v2", "3v3")

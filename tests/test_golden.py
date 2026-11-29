@@ -16,6 +16,8 @@
 #     results/archive/golden*/), and fails if the search finds none (backlog
 #     task 16: results/golden/ split into experiment sets, the first renamed
 #     results/golden_1v1_initial/).
+#   - 2026-11-28: Imports from marl.reporting (the reporting modules moved
+#     there); no behaviour change.
 # ==============================================================================
 """The golden records are git-tracked, so every checkout can check them.
 
@@ -34,8 +36,8 @@ from pathlib import Path
 
 import pytest
 
-from marl.manifest import load_manifest
-from marl.plots import render_tables
+from marl.reporting.manifest import load_manifest
+from marl.reporting.plots import render_tables
 
 RESULTS = Path(__file__).resolve().parents[1] / "results"
 RECORDS = sorted(p.parent for p in [*RESULTS.glob("golden*/manifest.toml"),

@@ -8,6 +8,8 @@
 #     marl.regression.main (backlog task 4, step 4).
 #   - 2026-11-25: Citation cleanup (backlog task 9): dropped the Prompt summary
 #     and Human review lines; no behaviour change.
+#   - 2026-11-28: Imports from marl.reporting (the reporting modules moved
+#     there); no behaviour change.
 # ==============================================================================
 """Regression check against the silver record. Run from the repo root with the venv active:
 
@@ -28,7 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # make `marl` importable
 
-from marl.regression import main  # noqa: E402
+from marl.reporting.regression import main  # noqa: E402
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -11,9 +11,11 @@
 #   - 2026-10-31: Removed SHARED_SIM_ENVS: every PyBulletEnv now has its own
 #     simulation. (Austin Beinder)
 #   - 2026-11-23: The soccer scenario gets PyBulletSoccerEnv. (Austin Beinder)
-#   - 2026-11-23: The soccer scenario gets PyBulletSoccerEnv. (Austin Beinder)
-# Prompt summary: Implement Phase 3 of the issue #7 plan (RL layer + mock env).
-# Human review:   Pending review
+#   - 2026-11-25: Citation cleanup (backlog task 9): dropped the Prompt summary
+#     and Human review lines; no behaviour change.
+#   - 2026-11-28: Repaired this header after the soccer merges (the 11-25 entry
+#     back, the Prompt summary / Human review lines out again, a repeat dropped).
+#     Usage entries put in date order.
 # ==============================================================================
 """Environments: the ICD mock env and the PyBullet adapter, picked by ``run.env``."""
 

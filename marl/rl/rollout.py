@@ -29,6 +29,12 @@
 #     (Austin Beinder)
 #   - 2026-11-24: A soccer kickoff layout's start type comes from reset's info.
 #     (Austin Beinder)
+#   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
+#     oldest first; no behaviour change.
+#   - 2026-11-28: Put back the 11-25 entry, which a merge had dropped.
+#     Pylint (backlog task 13): RolloutCollector sets its per-episode fields
+#     in __init__ too (attribute-defined-outside-init); no behaviour change.
+#     Usage entries put in date order.
 # ==============================================================================
 """Rollout collection: step the env with the current policy and fill the buffer.
 
@@ -158,6 +164,11 @@ class RolloutCollector:
         self._value: torch.Tensor | None = None  # cached V(s_t)
         # AI GENERATED (2026-11-15): set by _begin_episode before any step reads it
         self._reward_memory: PassMemory | None = None
+        # set by _begin_episode too (2026-11-28)
+        self._obs: np.ndarray | None = None
+        self._cin: np.ndarray | None = None
+        self._start_type: str | None = None
+        self._ep_base = 0.0
 
     ### AI GENERATED
     def set_reset_options(self, options: dict[str, Any]) -> None:

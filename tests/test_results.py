@@ -9,8 +9,10 @@
 #     eval-episode mismatch warnings) for backlog task 2, step 1.
 #   - 2026-11-25: Citation cleanup (backlog task 9): dropped the Prompt summary
 #     and Human review lines; added the module docstring; no behaviour change.
+#   - 2026-11-28: Imports from marl.reporting (the reporting modules moved
+#     there); no behaviour change.
 # ==============================================================================
-"""Tests for the results-loading layer (marl/results.py).
+"""Tests for the results-loading layer (marl/reporting/results.py).
 
 Resolving an arm's run-directory glob, the per-arm schedule check, table lookup, smoothing and
 mean/std, and the warnings for mismatched evaluation episodes.
@@ -23,7 +25,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from marl.results import Arm, eval_mismatch, mean_std, run_dirs, smooth, table_path_for
+from marl.reporting.results import Arm, eval_mismatch, mean_std, run_dirs, smooth, table_path_for
 
 
 def write_csv(path, rows):

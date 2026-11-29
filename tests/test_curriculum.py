@@ -25,13 +25,16 @@
 #     call_yield) after go_to_target, and the catch stages' dead_ball and
 #     call_yield terms. Pylint cleanup: wrapped lines over 100 characters and
 #     fixed the new warnings; no behaviour change.
+#   - 2026-11-23: init_from in the curriculum TOML, and the soccer_1v1
+#     curriculum loads; its stage 2 red carries at 1.5 m/s and anneals the lr;
+#     [stage.train_start] (training resets only), and stage 2's kickoff
+#     layouts. (Austin Beinder)
 #   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
 #     oldest first; added the module docstring; no behaviour change.
 #     (JC Stinson III)
-#   - 2026-11-24: soccer_1v1's stage 2 red carries at 1.5 m/s and anneals
-#     the lr. (Austin Beinder)
-#   - 2026-11-24: [stage.train_start] (training resets only), and stage 2's
-#     kickoff layouts. (Austin Beinder)
+#   - 2026-11-28: Restored the 11-23 part of the entry above, which a rebase had
+#     dropped, and merged that PR's entries into one.
+#     Usage entries put in date order. (JC Stinson III)
 # ==============================================================================
 """Tests for curriculum training (curriculum/runner.py and train()'s hooks).
 

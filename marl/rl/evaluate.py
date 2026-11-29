@@ -28,6 +28,9 @@
 #     (Austin Beinder)
 #   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
 #     oldest first; no behaviour change.
+#   - 2026-11-28: Pylint (backlog task 13): RaceTracker sets its per-race
+#     fields in __init__ too (attribute-defined-outside-init); no behaviour
+#     change.
 # ==============================================================================
 """Policy evaluation on fixed seeds (design #17, #23; walk-through steps 0 and 5).
 
@@ -246,11 +249,15 @@ class RaceTracker:
     def __init__(self, cfg: Config):
         self._scenario = cfg.shared.scenario
         self.records: list[RaceRecord] = []
+        # the race under way; reset on every episode's first transition (2026-11-28)
+        self._free = False
+        self._pickup: int | None = None
+        self._n, self._closed, self._moving, self._cos = 0, 0.0, 0, 0.0
 
     def __call__(self, s: dict, actions: dict, s_next: dict, terminated: bool, truncated: bool) -> None:
         if s["step"] == 0:  # an episode's first transition
             self._free = start_type_of(s, self._scenario) == START_FREE_BALL
-            self._pickup: int | None = None
+            self._pickup = None
             self._n, self._closed, self._moving, self._cos = 0, 0.0, 0, 0.0
         if self._free and _loose(s):
             ball = s["ball"]["pos"]

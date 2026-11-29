@@ -15,6 +15,9 @@
 #   - 2026-11-25: Citation cleanup (backlog task 9): dropped the Prompt summary
 #     and Human review lines; one Usage entry per PR, oldest first; a blank line
 #     after each block in freeze; no behaviour change.
+#   - 2026-11-28: Moved from marl/ into the marl/reporting/ package with the
+#     other reporting modules (Austin's #38 review); imports and the
+#     repo-root path updated; no behaviour change.
 # ==============================================================================
 """Freeze a results record (``results/<record>/``) in place.
 
@@ -44,11 +47,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from marl.manifest import PathRef, load_manifest
-from marl.plots import clear_outputs, render_manifest
-from marl.results import run_dirs, table_path_for
+from marl.reporting.manifest import PathRef, load_manifest
+from marl.reporting.plots import clear_outputs, render_manifest
+from marl.reporting.results import run_dirs, table_path_for
 
-RUNS = Path(__file__).resolve().parents[1] / "runs"  # the repo's runs/ folder
+RUNS = Path(__file__).resolve().parents[2] / "runs"  # the repo's runs/ folder (marl/reporting/ -> repo)
 RESULTS = Path("results")
 RUN_FILES = (("config.json", False), ("train.csv", True), ("eval.csv", True))  # (file, required)
 

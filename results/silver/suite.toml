@@ -12,6 +12,8 @@
 #     (PyBullet), from #41's passing curriculum. Citation cleanup (backlog task
 #     9): dropped the Prompt summary and Human review lines; one Usage entry per
 #     PR, oldest first; no behaviour change.
+#   - 2026-11-28: Added soccer_2v2_kickoff (PyBullet), the soccer PRs'
+#     scenario, reward and options.
 # ==============================================================================
 # The regression suite (the silver record). Run:   python scripts/regress.py
 # Unchanged code must reproduce results/silver/data/ exactly. After an intended
@@ -49,3 +51,7 @@ envs   = ["mock", "pybullet"]
 [[case]]                      # 3v0 moving pass practice (#41): kick + call heads, every passing reward option
 config = "configs/pass_practice_moving.toml"
 envs   = ["pybullet"]         # it kicks: PyBullet only
+
+[[case]]                      # soccer 2v2 (#44-#53): goal reward, pbrs_ball_to_goal, dribbling red,
+config = "configs/soccer_2v2_kickoff.toml"  # red carry speed, lr_decay, kickoff layouts
+envs   = ["pybullet"]         # soccer is PyBullet only

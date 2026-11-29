@@ -23,6 +23,9 @@
 #     skip it. (Austin Beinder)
 #   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
 #     oldest first; no behaviour change.
+#   - 2026-11-28: Pylint (backlog task 13): unused unpacked values renamed
+#     _name; make()'s skip path noted (pytest.skip raises); no behaviour
+#     change.
 # ==============================================================================
 """ICD (docs/ICD.md v0.2) conformance tests.
 
@@ -66,7 +69,8 @@ GOTO = {"shared": {"scenario": "goto_target", "n_red": 0}, "rl": {"reward": {"ba
 def make_env(request):
     factory = ENV_FACTORIES[request.param]
 
-    def make(data=None):
+    # pytest.skip raises, so every path returns or raises
+    def make(data=None):  # pylint: disable=inconsistent-return-statements
         cfg = config_from_dict(data or {})
         ### AI GENERATED
         try:
@@ -259,14 +263,14 @@ def test_terminated_takes_priority_over_truncated(make_env, seed):
     # Find the capture step L, then set max_episode_steps = L: both conditions hit at once.
     skip_soccer(make_env)  # AI GENERATED (2026-11-23)
     *_, steps = standstill_capture(make_env, seed)
-    s, term, trunc, info, steps2 = standstill_capture(make_env, seed, max_steps=steps)
+    _s, term, trunc, _info, steps2 = standstill_capture(make_env, seed, max_steps=steps)
     assert steps2 == steps and term and not trunc
 
 
 def test_truncation_at_max_episode_steps(make_env):
     env, sc = make_env({**GOTO, "shared": {**GOTO["shared"], "max_episode_steps": 50}})
     env.reset(seed=0, options=sc.start.to_reset_options())
-    s, term, trunc, info, steps = run_until_done(env, lambda: zero_actions(1))
+    s, term, trunc, _info, steps = run_until_done(env, lambda: zero_actions(1))
     assert trunc and not term and steps == 50 and s["step"] == 50
 
 
@@ -276,7 +280,7 @@ def test_keepaway_truncation_at_max_episode_steps(make_env):
     # covers ~0.45 m in 5 steps, so the time limit hits first.
     env, sc = make_env({"shared": {"max_episode_steps": 5, "start": {"start_mix": 0.0}}})
     env.reset(seed=0, options=sc.start.to_reset_options())
-    s, term, trunc, info, steps = run_until_done(env, lambda: zero_actions(sc.n_blue))
+    s, term, trunc, _info, steps = run_until_done(env, lambda: zero_actions(sc.n_blue))
     assert trunc and not term and steps == 5 and s["step"] == 5
     assert not any(e["has_possession"] for e in s["blue"] + s["red"])
 ### END AI GENERATED
@@ -286,7 +290,7 @@ def test_keepaway_truncation_at_max_episode_steps(make_env):
 def test_kick_without_possession_is_not_applied(make_env):
     env, sc = make_env({"shared": {"start": {"start_mix": 0.0}}})  # free-ball start
     env.reset(seed=0, options=sc.start.to_reset_options())
-    s, term, trunc, info = env.step({"blue": [{"move": [0.0, 0.0], "kick_trigger": 1, "kick_vec": [1.0, 0.0]}]})
+    _s, _term, _trunc, info = env.step({"blue": [{"move": [0.0, 0.0], "kick_trigger": 1, "kick_vec": [1.0, 0.0]}]})
     assert info["kick_applied"] == [False]
 
 
@@ -294,7 +298,7 @@ def test_kick_with_possession_is_applied(make_env):
     env, sc = make_env({"shared": {"start": {"start_mix": 1.0}}})  # blue holds the ball
     env.reset(seed=0, options=sc.start.to_reset_options())
     try:
-        s, term, trunc, info = env.step(
+        _s, _term, _trunc, info = env.step(
             {"blue": [{"move": [0.0, 0.0], "kick_trigger": 1, "kick_vec": [1.0, 0.0]}]})
     except NotImplementedError:
         # AI GENERATED
@@ -351,7 +355,7 @@ def test_goto_target_n_red_zero(make_env):
     assert s0["red"] == []
     rng = np.random.default_rng(0)
     while True:
-        s, term, trunc, info = env.step(random_actions(rng, 1))
+        s, term, trunc, _info = env.step(random_actions(rng, 1))
         assert not term
         assert s["ball"]["pos"] == s0["ball"]["pos"]  # immobile target
         assert not s["blue"][0]["has_possession"]  # possession disabled

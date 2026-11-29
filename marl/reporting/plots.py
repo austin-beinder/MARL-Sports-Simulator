@@ -43,6 +43,10 @@
 #     --curriculum was gone: restored the body, moved --curriculum into the
 #     record/ad-hoc main(), and curriculum figures save a PDF too again, as
 #     scripts/README.md says. (Austin Beinder)
+#   - 2026-11-23: --curriculum also writes <run>_soccer for runs with soccer
+#     stages: win / loss / draw rates (training and eval), episode length
+#     and reward per step; later a fifth panel, the training win rate per
+#     start type, once a stage logs it (kickoff layouts). (Austin Beinder)
 #   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
 #     oldest first; folded the function-level citations into this header;
 #     _end_labels' details went into the #25 and #38 entries; no behaviour
@@ -54,21 +58,19 @@
 #     ends, _declutter separates end labels that still overlap (in line
 #     order, inside the axes); curve and goto figures label their ends last,
 #     once the layout is final. 1-2 end figures render as before.
-#   - 2026-11-23: Fixed a merge (d3040a1) that had left render_manifest's
-#     body in a stray second main(), so render_manifest returned None and
-#     --curriculum was gone: restored the body, moved --curriculum into the
-#     record/ad-hoc main(), and curriculum figures save a PDF too again, as
-#     scripts/README.md says. (Austin Beinder)
-#   - 2026-11-23: --curriculum also writes <run>_soccer for runs with soccer
-#     stages: win / loss / draw rates (training and eval), episode length
-#     and reward per step. (Austin Beinder)
-#   - 2026-11-24: The soccer figure gets a fifth panel, the training win rate
-#     per start type, once a stage logs it (kickoff layouts). (Austin Beinder)
+#   - 2026-11-28: Removed a repeated 11-23 entry (the merge-fix one, kept
+#     above) left by the soccer merges; merged #53's entries into one. Moved
+#     from marl/ into the marl/reporting/ package with the other reporting
+#     modules (Austin's #38 review); imports and comments updated. Pylint
+#     (backlog task 13): removed the unused csv and glob imports, marked the
+#     results re-export and a false cell-var-from-loop, two dict literals;
+#     no behaviour change.
+#     Usage entries put in date order.
 # ==============================================================================
 """Report figures. Reads only CSVs that training, ``scripts/evaluate.py`` and
 ``scripts/calibrate.py`` already wrote, so making figures never re-runs anything.
 
-What to draw comes from a manifest (``marl/manifest.py``): each ``[[figure]]`` has a
+What to draw comes from a manifest (``marl/reporting/manifest.py``): each ``[[figure]]`` has a
 ``kind`` and its arms (or sweep points). The builders (``fig_*``) take loaded data and
 return a matplotlib figure; ``render_figure`` loads a figure's inputs and builds it;
 ``render_manifest`` saves every figure as PNG plus the ``results_tables.md`` table view.
@@ -90,8 +92,6 @@ Visual rules (data-viz method, light mode):
 from __future__ import annotations
 
 import argparse
-import csv
-import glob
 import json  # AI GENERATED (2026-11-23): lost in a merge
 import math
 import sys  # AI GENERATED (2026-11-23): lost in a merge
@@ -112,8 +112,8 @@ from matplotlib.patches import Patch  # noqa: E402
 from matplotlib.patheffects import withStroke  # noqa: E402
 
 from marl.common.config import config_from_dict, load_config  # noqa: E402
-from marl.manifest import ARM_KINDS, FigureSpec, Manifest, PointSpec, ad_hoc_manifest, load_manifest  # noqa: E402
-from marl.results import (  # noqa: E402,F401 (re-exported: callers import these from marl.plots)
+from marl.reporting.manifest import ARM_KINDS, FigureSpec, Manifest, PointSpec, ad_hoc_manifest, load_manifest  # noqa: E402
+from marl.reporting.results import (  # noqa: E402,F401 (re-exported: callers import these from marl.reporting.plots)  pylint: disable=unused-import
     EVAL_METRICS,
     TRAIN_METRICS,
     Arm,
@@ -302,7 +302,8 @@ def _end_labels(ax, ends: Sequence[tuple[float, float, str]], refs: Sequence[flo
             va = None
             if not grouped:
                 close = [r for r in refs if abs(r - y) < near]
-                above = not close or min(close, key=lambda r: abs(r - y)) < y
+                # min() runs the lambda at once, so it can't see a later y
+                above = not close or min(close, key=lambda r: abs(r - y)) < y  # pylint: disable=cell-var-from-loop
                 dy = 9 if above else -9
             elif right and many:
                 va, dy = "center", 0
@@ -960,7 +961,7 @@ def fig_curriculum(run_dir: str | Path, out_dir: Path) -> Path:
                              (mid + 0.01 * off * (narrow % 3 - 1),
                               top * (1.1 + 0.3 * (narrow % 3))),
                              ha="center", va="bottom", fontsize=7.5, color=INK_2,
-                             arrowprops=dict(arrowstyle="-", color=AXIS, linewidth=0.6))
+                             arrowprops={"arrowstyle": "-", "color": AXIS, "linewidth": 0.6})
             narrow += 1
     axes[0].set_ylim(0, axes[0].get_ylim()[1] * 1.6)
     axes[0].set_ylabel("episode length (s)\n(dashed: time limit)")
@@ -990,7 +991,7 @@ def fig_catch_stages(run_dir: str | Path, out_dir: Path) -> Path | None:
         x = off + _nan_col(train, "env_steps") / 1e3
         ex = off + _nan_col(evals, "env_steps") / 1e3
         first = k == 0
-        eval_style = dict(color=SERIES_2, linewidth=1.5, marker="o", markersize=4)
+        eval_style = {"color": SERIES_2, "linewidth": 1.5, "marker": "o", "markersize": 4}
         axes[0].plot(x, _trailing_mean(_nan_col(train, "ep_passes_mean"), 5), color=ACCENT,
                      label="training, 5-iteration mean" if first else None)
         axes[0].plot(ex, _nan_col(evals, "passes_mean"), **eval_style,

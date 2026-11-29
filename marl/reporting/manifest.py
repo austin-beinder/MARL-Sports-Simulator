@@ -13,6 +13,9 @@
 #     and Human review lines; one Usage entry per PR, oldest first; a blank line
 #     after each block in _figure; the MAX_ARMS comment in plain words;
 #     ad_hoc_manifest's dict one entry per line; no behaviour change.
+#   - 2026-11-28: Moved from marl/ into the marl/reporting/ package with the
+#     other reporting modules (Austin's #38 review); its import and a comment
+#     updated; no behaviour change.
 # ==============================================================================
 """The manifest of a results record (``results/<record>/manifest.toml``).
 
@@ -38,11 +41,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from marl.results import Arm
+from marl.reporting.results import Arm
 
 # The most arms one figure can hold. Each arm gets its own color from matplotlib's 10-color
 # "tab10" palette, minus its gray: gray lines are kept for the scripted baselines, so a gray
-# arm would read as one. That leaves 9 colors (marl.plots.PALETTE), so at most 9 arms.
+# arm would read as one. That leaves 9 colors (marl.reporting.plots.PALETTE), so at most 9 arms.
 MAX_ARMS = 9
 COLUMN_PRESETS = ("keepaway", "sweep", "goto")
 ARM_KINDS = ("curves", "final", "diagnostics", "goto")

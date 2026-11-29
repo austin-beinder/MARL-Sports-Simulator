@@ -26,7 +26,23 @@
       "max_ball_dist": 1.0,
       "drill_radius": 2.0,
       "pass_distance": 2.0,
-      "catch_start_mix": 0.0
+      "catch_start_mix": 0.0,
+      "soccer_start_mix": 0.0,
+      "ball_spot_weights": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "red_ball_share": 0.5,
+      "near_ball_dist": 1.0,
+      "opponent_ball_dist": 3.0,
+      "upfield_share": 0.5
+    },
+    "soccer": {
+      "goal_width": 2.0,
+      "goal_depth": 0.5,
+      "red_policy": "chase",
+      "red_carry_speed_factor": 1.0
     }
   },
   "rl": {
@@ -72,7 +88,8 @@
       "hidden_sizes": [
         64,
         64
-      ]
+      ],
+      "lr_decay": "none"
     }
   },
   "run": {

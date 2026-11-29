@@ -18,10 +18,15 @@
 #     stage, keeping the earlier stages' output and curriculum.csv rows. Pylint
 #     cleanup: wrapped lines over 100 characters and fixed the new warnings; no
 #     behaviour change.
+#   - 2026-11-23: An optional top-level init_from in the curriculum TOML: the
+#     checkpoint stage 1 starts from (--init-from overrides it).
+#     [stage.train_start]: start options for a stage's training resets only;
+#     eval keeps the config's starts. (Austin Beinder)
 #   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
 #     oldest first; no behaviour change. (JC Stinson III)
-#   - 2026-11-24: [stage.train_start]: start options for a stage's training
-#     resets only; eval keeps the config's starts. (Austin Beinder)
+#   - 2026-11-28: Restored the top-level init_from, which a rebase had dropped
+#     (Austin's code from his pre-rebase #53 branch, eb5390d).
+#     Usage entries put in date order. (JC Stinson III)
 # ==============================================================================
 """
 Curriculum training: run a list of training stages in order, each one starting from the
@@ -71,6 +76,10 @@ can change stage N onward in the TOML and rerun just those, keeping the earlier 
 The earlier stages' curriculum.csv rows are kept; stage N onward replaces the rest (pass
 --overwrite if those stage folders already have a run). --init-from CHECKPOINT starts the first
 stage that runs from any checkpoint instead.
+
+Starting from another run (2026-11-23): a top-level init_from = "<checkpoint>" in the curriculum
+TOML (repo-relative) warm-starts stage 1 from that checkpoint, e.g. a keep-away actor for a soccer
+curriculum. It only applies when the run starts at stage 1; --init-from overrides it.
 
 Run it from the repo root:
 
@@ -138,6 +147,8 @@ class Curriculum:
     env: str | None = None  # "mock" or "pybullet"; None keeps the base config's run.env
     overrides: dict = field(default_factory=dict)  # config overrides for every stage
     stages: list[Stage] = field(default_factory=list)
+    # AI GENERATED (2026-11-23): the checkpoint stage 1 starts from; None = a fresh network
+    init_from: Path | None = None
 
 
 def load_curriculum(path) -> Curriculum:
@@ -145,7 +156,9 @@ def load_curriculum(path) -> Curriculum:
     path = Path(path)
     with open(path, "rb") as f:
         data = tomllib.load(f)
-    _no_unknown_keys(data, {"name", "config", "env", "overrides", "stage"}, str(path))
+    _no_unknown_keys(data, {"name", "config", "env", "overrides", "stage",
+                            "init_from"},  # AI GENERATED (2026-11-23)
+                     str(path))
     if not data.get("stage"):
         raise ValueError(f"{path}: a curriculum needs at least one [[stage]]")
 
@@ -177,6 +190,12 @@ def load_curriculum(path) -> Curriculum:
         raise ValueError(f"{path}: stage names must be unique")
 
     config = Path(data["config"])
+    ### AI GENERATED (2026-11-23: init_from, repo-relative like config)
+    init_from = data.get("init_from")
+    if init_from is not None:
+        init_from = Path(init_from)
+        init_from = init_from if init_from.is_absolute() else REPO_ROOT / init_from
+    ### END AI GENERATED
     return Curriculum(
         name=data["name"],
         # repo-relative, like the commands
@@ -184,6 +203,7 @@ def load_curriculum(path) -> Curriculum:
         env=data.get("env"),
         overrides=data.get("overrides", {}),
         stages=stages,
+        init_from=init_from,  # AI GENERATED (2026-11-23)
     )
 
 
@@ -386,6 +406,8 @@ def run_curriculum(curriculum: Curriculum, *, seed=None, env=None, out_dir=None,
     start = stage_number(curriculum, start_at)
     if init_from is None and start > 1:
         init_from = stage_dirs[start - 2] / "checkpoints" / "final.pt"
+    if init_from is None:  # AI GENERATED (2026-11-23): stage 1 from the TOML's init_from
+        init_from = curriculum.init_from
     if init_from is not None and not Path(init_from).exists():
         raise FileNotFoundError(f"{init_from} doesn't exist: stage {start} starts from it. "
                                 f"Run the earlier stages first, or pass --init-from with the "
