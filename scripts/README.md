@@ -10,12 +10,15 @@ Usage:
   2026-11-27: The report figures now come from the golden records; a section
     on plot_team_size.py, the team-size record's ad-hoc figures (backlog
     task 16). (JC Stinson III)
+  2026-11-28: --curriculum on a plain train.py run; figures are PNG only;
+    the start-type panel only with kickoff starts (backlog task 19).
+    (JC Stinson III)
 -->
 
 # Plotting
 
 Run from the repo root with the venv active. Figures go to `runs/figures/`
-(change it with `--out`), as PNG and PDF.
+(change it with `--out`), as PNG.
 
 ## A curriculum run's progress
 
@@ -39,7 +42,8 @@ It makes two figures, named after the run folder:
     mean) and in eval.
   - Episode length, and reward per step (total and shaping).
   - Once a stage logs it (2026-11-24), the training win rate per start type:
-    the usual starts and each soccer kickoff layout.
+    the usual starts and each soccer kickoff layout. Only when some kickoff
+    layout occurred, and only the start types that did (2026-11-28).
 
 A stage that hasn't finished is drawn to its step cap, with a dotted line where
 it is now, so you can plot a run while it trains. A stage that `--start-at`
@@ -49,6 +53,14 @@ Give several run folders to plot each one:
 
 ```bash
 python scripts/plot.py --curriculum runs/curriculum_passing_3v1_pybullet_seed0 runs/curriculum_keepaway_1v1_pybullet_seed0
+```
+
+A plain `train.py` run folder works too (2026-11-28): it counts as one stage,
+named "run", and gets only `<run>_soccer` or `<run>_catch` (no `_progress`,
+which is about stages and gates). A keep-away run has neither; use `--arm`.
+
+```bash
+python scripts/plot.py --curriculum runs/task19/soccer_*_seed99
 ```
 
 ## The report figures

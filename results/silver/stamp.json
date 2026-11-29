@@ -1,8 +1,8 @@
 {
   "suite": "silver",
   "frozen": "2026-11-28",
-  "commit": "8929ac1 + uncommitted changes",
-  "reason": "Soccer PRs #44-#53: schema only for the 9 old cases (win/loss/draw columns, kickoff start options, lr_decay); new case soccer_2v2_kickoff (soccer 2v2, dribbling red, kickoff layouts)",
+  "commit": "a67979e + uncommitted changes",
+  "reason": "soccer eval tables add win/loss/draw columns (task 19)",
   "environment": {
     "python": "3.14.7",
     "numpy": "2.5.3",
@@ -53,6 +53,11 @@
       "date": "2026-11-28",
       "commit": "8929ac1 + uncommitted changes",
       "reason": "Soccer PRs #44-#53: schema only for the 9 old cases (win/loss/draw columns, kickoff start options, lr_decay); new case soccer_2v2_kickoff (soccer 2v2, dribbling red, kickoff layouts)"
+    },
+    {
+      "date": "2026-11-28",
+      "commit": "a67979e + uncommitted changes",
+      "reason": "soccer eval tables add win/loss/draw columns (task 19)"
     }
   ]
 }

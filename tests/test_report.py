@@ -20,6 +20,8 @@
 #     and Human review lines; one Usage entry per PR, oldest first; folded the
 #     function-level citations into this header; added the module docstring; no
 #     behaviour change.
+#   - 2026-11-28: A soccer table gives blue's win / loss / draw rates (a tiny
+#     PyBullet 1v0 run); a keep-away table doesn't (backlog task 19).
 # ==============================================================================
 """Tests for the final evaluation table (marl/rl/report.py).
 
@@ -158,6 +160,34 @@ def test_rows_carry_race_metrics_and_the_arm(tmp_path):
     tab = {r["policy"]: r for r in table}
     assert tab["ppo"]["pickup_rate"] == by["ppo"]["pickup_rate"]  # aggregated like every metric
     assert "pickup" in format_table(table)
+
+
+### AI GENERATED (2026-11-28: soccer outcomes in the table)
+def test_keepaway_table_has_no_outcome_columns(tmp_path):
+    _, table = evaluate_runs([tiny_run(tmp_path)])
+    assert "win_rate" not in table[0] and "win" not in format_table(table)
+
+
+def test_soccer_table_gives_blues_outcomes(tmp_path):
+    # PyBullet (soccer has no mock): 1v0, short games, so it stays quick
+    cfg = config_from_dict({
+        "shared": {"scenario": "soccer", "n_red": 0, "max_episode_steps": 40},
+        "rl": {"ppo": {"rollout_steps": 64, "num_minibatches": 4, "update_epochs": 1},
+               "reward": {"base": "goal"}},
+        "run": {"seed": 0, "total_steps": 64, "eval_every": 1, "eval_episodes": 2, "env": "pybullet"},
+    })
+    run = train(cfg, tmp_path / "soccer_run", log=lambda _: None).out_dir
+    per_run, table = evaluate_runs([run])
+    by = {r["policy"]: r for r in table}
+    assert set(by) == {"ppo", "ppo_deterministic", "untrained", "random", "still", "dribble"}
+    for policy, row in by.items():
+        rates = [row[m] for m in ("win_rate", "loss_rate", "draw_rate")]
+        assert sum(rates) == pytest.approx(1.0), policy  # every game ends one way
+        assert row["win_rate"] == next(r["win_rate"] for r in per_run if r["policy"] == policy)
+    assert by["still"]["draw_rate"] == 1.0  # no red, nobody moves: no goal in 2 s
+    header = format_table(table).splitlines()[0]
+    assert header.split("|")[-1].split() == ["win", "loss", "draw"]
+### END AI GENERATED
 
 
 def test_pbrs_coef_identifies_the_arm():
