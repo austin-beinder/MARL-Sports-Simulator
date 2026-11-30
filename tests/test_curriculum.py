@@ -35,6 +35,9 @@
 #   - 2026-11-28: Restored the 11-23 part of the entry above, which a rebase had
 #     dropped, and merged that PR's entries into one.
 #     Usage entries put in date order. (JC Stinson III)
+#   - 2026-11-29: A stage's own base config (config key); the soccer_1v1
+#     curriculum starts with keepaway_1v1.toml's go_to_target and free_ball
+#     stages (same configs) instead of init_from.
 # ==============================================================================
 """Tests for curriculum training (curriculum/runner.py and train()'s hooks).
 
@@ -47,7 +50,7 @@ import csv
 import math
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace  # AI GENERATED (2026-11-29: replace)
 from pathlib import Path
 
 import numpy as np
@@ -745,8 +748,21 @@ def test_a_missing_toml_init_from_raises_before_training(tmp_path):
 
 def test_soccer_curriculum_loads():
     c = load_curriculum(ROOT / "curriculum" / "soccer_1v1.toml")
+    ### AI GENERATED (2026-11-29): stages 1-2 are keepaway_1v1.toml's go_to_target and free_ball
+    assert c.init_from is None  # trains from a fresh network, no keep-away run needed first
+    assert [s.name for s in c.stages] == ["go_to_target", "free_ball", "dribbling_red",
+                                          "two_v_two"]
+    keepaway = load_curriculum(ROOT / "curriculum" / "keepaway_1v1.toml")
+    for seed in (None, 3):
+        assert ([config_to_dict(cfg) for cfg in stage_configs(c, seed)[:2]]
+                == [config_to_dict(cfg) for cfg in stage_configs(keepaway, seed)[:2]])
+    for mine, theirs in zip(c.stages[:2], keepaway.stages[:2]):
+        assert mine.config == ROOT / "configs" / "keepaway_1v1.toml"
+        assert replace(mine, config=None) == theirs  # same gate, levels, overrides
+    assert all(cfg.run.env == "pybullet" and cfg.rl.kick_enabled for cfg in stage_configs(c))
+    c.stages = c.stages[2:]  # the soccer stages, as they were before 2026-11-29
+    ### END AI GENERATED
     configs = stage_configs(c)
-    assert [s.name for s in c.stages] == ["dribbling_red", "two_v_two"]
     # survival says nothing in soccer: no gate
     assert all(s.threshold is None for s in c.stages)
     assert all(cfg.shared.scenario == "soccer" and cfg.shared.soccer.red_policy == "dribble"
@@ -769,9 +785,37 @@ def test_soccer_curriculum_loads():
     assert train_start.soccer_start_mix == 0.8 and train_start.red_ball_share > 0.5
     assert train_start.ball_spot_weights[2] < min(train_start.ball_spot_weights[:2])
     ### END AI GENERATED
-    # the keep-away curriculum's free_ball actor (1v1 keep-away, kicking)
-    assert c.init_from == (ROOT / "runs" / "curriculum_keepaway_1v1_pybullet_seed0"
-                           / "02_free_ball" / "checkpoints" / "final.pt")
+### END AI GENERATED
+
+
+### AI GENERATED (2026-11-29: a stage's own base config)
+GOTO_THEN_KEEPAWAY = TWO_STAGES.replace(
+    'name = "possession"\ntotal_steps = 256\nthreshold = 0.0       # always passes once the window '
+    'is full\nwindow = 2\n[stage.overrides.shared.start]\nstart_mix = 1.0\n',
+    'name = "go_to_target"\nconfig = "configs/goto_target.toml"  # repo-relative\n'
+    'total_steps = 256\n')
+
+
+def test_a_stage_can_name_its_own_base_config(tmp_path):
+    assert GOTO_THEN_KEEPAWAY != TWO_STAGES
+    c = load_curriculum(write(tmp_path, GOTO_THEN_KEEPAWAY))
+    assert c.stages[0].config == ROOT / "configs" / "goto_target.toml" and c.stages[1].config is None
+    goto, keepaway = stage_configs(c, seed=4)
+    assert (goto.shared.scenario, goto.shared.n_red, goto.rl.reward.base) == ("goto_target", 0,
+                                                                              "goto_target")
+    assert (keepaway.shared.scenario, keepaway.shared.n_red, keepaway.rl.reward.base) == (
+        "keepaway", 1, "survival")
+    # the curriculum's overrides, --seed and env apply to both bases
+    for cfg in (goto, keepaway):
+        assert (cfg.shared.max_episode_steps, cfg.rl.ppo.rollout_steps, cfg.run.eval_every,
+                cfg.run.seed, cfg.run.env) == (20, 64, 2, 4, "mock")
+
+    messages = []
+    run_curriculum(c, out_dir=tmp_path / "cur", log=messages.append)
+    assert (tmp_path / "cur" / "01_go_to_target" / "checkpoints" / "final.pt").exists()
+    assert (tmp_path / "cur" / "02_free_ball" / "checkpoints" / "final.pt").exists()
+    assert any("goto_target, 1v0" in m for m in messages)
+    assert any("warm start" in m and "01_go_to_target" in m for m in messages)
 ### END AI GENERATED
 
 def test_printed_line_shows_the_gate(tmp_path):
