@@ -37,6 +37,9 @@ Usage:
     (soccer_1v1.toml in Layout, its runner command) and four repeated lines
     or phrases removed. Layout: the reporting modules' own row,
     marl/reporting/. (JC Stinson III)
+  - 2026-11-29: soccer_1v1.toml starts with keep-away's go_to_target and
+    free_ball stages instead of init_from; a stage's own base config (config
+    key).
 -->
 
 # AGENTS.md
@@ -151,13 +154,15 @@ configs/*.toml -> marl.common.config.Config
 - `configs/soccer_1v0.toml` (an empty net, the smoke test), `configs/soccer_1v1.toml` and
   `configs/soccer_1v1_dribble.toml` (against a dribbling red; `python pybulletGame/soccer_env.py
   --red-policy dribble` plays it by hand).
-- `curriculum/soccer_1v1.toml` is the first soccer curriculum, warm-started through its
-  `init_from` from `keepaway_1v1.toml`'s `free_ball` actor, so it keeps its red columns (a 1v0
-  empty-net stage first was dropped: 1v1 → 1v0 → 1v1 throws red's columns away). No gates
-  (survival says nothing in soccer), 1M steps each:
-  1. `dribbling_red`: 1v1 against the dribbling red. Its first run reached ~85% wins by 200k steps,
+- `curriculum/soccer_1v1.toml` is the first soccer curriculum. It trains from a fresh network: its
+  stages 1-2 are `keepaway_1v1.toml`'s `go_to_target` and `free_ball`, with the same settings
+  (their own base config, `configs/keepaway_1v1.toml`), so soccer starts from a 1v1 keep-away
+  actor that keeps its red columns (a 1v0 empty-net stage first was dropped: 1v1 → 1v0 → 1v1
+  throws red's columns away). The soccer stages have no gates (survival says nothing in soccer),
+  1M steps each:
+  3. `dribbling_red`: 1v1 against the dribbling red. Its first run reached ~85% wins by 200k steps,
      then settled near 70–75%.
-  2. `two_v_two`: 2v2, two dribbling reds with blue's speeds: `red_max_speed = 2.0` and
+  4. `two_v_two`: 2v2, two dribbling reds with blue's speeds: `red_max_speed = 2.0` and
      `red_carry_speed_factor = 0.75` (2.0 m/s free, 1.5 m/s carrying), `new_player_init =
      "random"`, `rl.ppo.lr_decay = "linear"`. With a constant lr it peaked, then slid: red carrying
      at 2.0 m/s, ~65% wins at ~250k steps down to ~56%; carrying at 1.5 m/s, ~73% through ~330k
@@ -362,6 +367,9 @@ configs/*.toml -> marl.common.config.Config
 - A stage's `[stage.train_start]` table (any `[shared.start]` keys) applies to its training
   resets only; its config, and so `eval.csv`, keeps the usual starts. A key a stage steps through
   `levels` can't be in it.
+- A stage's optional `config` (repo-relative) is its own base config instead of the
+  curriculum's; the curriculum's top-level overrides still apply, then the stage's. The soccer
+  curriculum's keep-away stages use it.
 - A curriculum TOML's optional top-level `init_from` (repo-relative) is the
   checkpoint stage 1 starts from, e.g. another curriculum's stage in `runs/`.
   It applies only when the run starts at stage 1; `--init-from` overrides it.
@@ -414,7 +422,7 @@ python scripts/train.py --config configs/soccer_1v0.toml --seed 0  # soccer, emp
 python curriculum/runner.py curriculum/keepaway_1v1.toml --seed 0  # PyBullet only (it kicks)
 python curriculum/runner.py curriculum/passing_3v1.toml --seed 0   # the passing drill, then 3v1
 python curriculum/runner.py curriculum/passing_3v1.toml --seed 0 --start-at 3 --overwrite  # keep stages 1-2
-python curriculum/runner.py curriculum/soccer_1v1.toml --seed 0    # soccer 1v1, from keepaway_1v1's free_ball
+python curriculum/runner.py curriculum/soccer_1v1.toml --seed 0    # go_to_target, free_ball, then soccer 1v1 and 2v2
 python scripts/evaluate.py runs/keepaway_1v1_pybullet_seed0
 python scripts/watch.py runs/keepaway_1v1_pybullet_seed0           # newest checkpoint in the GUI
 python scripts/watch.py --baseline flee

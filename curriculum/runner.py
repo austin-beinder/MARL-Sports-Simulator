@@ -27,6 +27,8 @@
 #   - 2026-11-28: Restored the top-level init_from, which a rebase had dropped
 #     (Austin's code from his pre-rebase #53 branch, eb5390d).
 #     Usage entries put in date order. (JC Stinson III)
+#   - 2026-11-29: A stage's optional config key: its own base config, e.g. the
+#     keep-away stages at the start of the soccer curriculum.
 # ==============================================================================
 """
 Curriculum training: run a list of training stages in order, each one starting from the
@@ -40,6 +42,10 @@ config (configs/*.toml) and lists the stages. Each stage is an ordinary training
 
 so evaluate.py and watch.py work on any stage. The curriculum folder also gets curriculum.csv
 (one row per finished stage) and a copy of the curriculum TOML.
+
+A stage can name its own base config (2026-11-29): config = "configs/<other>.toml" in its
+[[stage]] table (repo-relative). The curriculum's top-level overrides still apply on top of it,
+then the stage's own. soccer_1v1.toml uses it to run keep-away stages before the soccer ones.
 
 Difficulty levels (the CACTUS idea, Phan et al. 2024, papers/currcilum.pdf):
 - A stage can step one reset option through a list of levels, e.g. max_ball_dist = 1, 2, 4, ...
@@ -138,6 +144,8 @@ class Stage:
     overrides: dict = field(default_factory=dict)
     # AI GENERATED (2026-11-24): start options for the TRAINING resets only; eval keeps the config's
     train_start: dict = field(default_factory=dict)
+    # AI GENERATED (2026-11-29): this stage's base config (repo-relative); None = the curriculum's
+    config: Path | None = None
 
 
 @dataclass
@@ -185,6 +193,8 @@ def load_curriculum(path) -> Curriculum:
         ### END AI GENERATED
         if stage.window < 2 or stage.confidence < 0:
             raise ValueError(f"stage {stage.name!r}: window must be >= 2 and confidence >= 0")
+        if stage.config is not None:  # AI GENERATED (2026-11-29): repo-relative, like config
+            stage.config = _repo_path(stage.config)  # AI GENERATED
         stages.append(stage)
     if len({s.name for s in stages}) != len(stages):
         raise ValueError(f"{path}: stage names must be unique")
@@ -205,6 +215,12 @@ def load_curriculum(path) -> Curriculum:
         stages=stages,
         init_from=init_from,  # AI GENERATED (2026-11-23)
     )
+
+
+def _repo_path(path) -> Path:  # AI GENERATED (2026-11-29)
+    """A path from a curriculum TOML: repo-relative unless it's absolute."""  # AI GENERATED
+    path = Path(path)  # AI GENERATED
+    return path if path.is_absolute() else REPO_ROOT / path  # AI GENERATED
 
 
 def _no_unknown_keys(table: dict, allowed: set, where: str):
@@ -318,17 +334,24 @@ def stage_configs(curriculum: Curriculum, seed: int | None = None,
     trains for an hour. Every level's value is checked too (e.g. max_ball_dist must exceed
     possession_radius).
     """
-    base = load_config(curriculum.config)
     run = {}
     if curriculum.env is not None or env is not None:
         run["env"] = env or curriculum.env
     if seed is not None:
         run["seed"] = seed
-    base = with_overrides(base, {**curriculum.overrides,
-                                 "run": {**curriculum.overrides.get("run", {}), **run}})
+    ### AI GENERATED (2026-11-29: a stage can name its own base config)
+    bases = {}  # base config path -> that config with the curriculum's overrides
+
+    def base_config(path: Path) -> Config:
+        if path not in bases:
+            bases[path] = with_overrides(load_config(path), {
+                **curriculum.overrides, "run": {**curriculum.overrides.get("run", {}), **run}})
+        return bases[path]
+    ### END AI GENERATED
 
     configs = []
     for stage in curriculum.stages:
+        base = base_config(stage.config or curriculum.config)  # AI GENERATED (2026-11-29)
         overrides = copy.deepcopy(stage.overrides)
         overrides.setdefault("run", {})["total_steps"] = stage.total_steps
         cfg = with_overrides(base, overrides)

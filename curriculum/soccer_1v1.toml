@@ -14,41 +14,79 @@
 #     ([stage.train_start]).
 #   - 2026-11-28: Merged that PR's Usage entries into one (one entry per PR).
 #     (JC Stinson III)
+#   - 2026-11-29: No init_from any more: the keep-away curriculum's first two
+#     stages (go_to_target, free_ball) are stages 1-2 here, so one run trains
+#     from a fresh network to 2v2 soccer.
 # ==============================================================================
-# Soccer 1v1 from a keep-away actor (see the docstring in runner.py for how stages work).
-#   1. dribbling_red: soccer 1v1 against a red that chases the ball and, once it has it, carries it
+# Soccer from a fresh network (see the docstring in runner.py for how stages work). Stages 1-2 are
+# the first two stages of curriculum/keepaway_1v1.toml, with the same settings (their own base
+# config, configs/keepaway_1v1.toml); stages 3-4 are soccer.
+#   1. go_to_target: keep-away's warm-up. No red; the ball is a fixed target and the reward is
+#      minus the distance to it. No gate, so it runs its full budget.
+#   2. free_ball:    1v1 keep-away from a loose ball within 1 m of blue, then 2 m, then 3 m each
+#      time the survival gate passes; the stage ends when it passes at 3 m. Teaches getting to
+#      the ball and keeping it from a red that is faster than a carrying blue.
+#   3. dribbling_red: soccer 1v1 against a red that chases the ball and, once it has it, carries it
 #      into blue's (west) goal. Blue attacks the east goal. First goal ends the episode; 30 s
 #      without one is a draw.
-#   2. two_v_two: 2v2 against two dribbling reds, with the same speeds as blue: 2.0 m/s without
+#   4. two_v_two: 2v2 against two dribbling reds, with the same speeds as blue: 2.0 m/s without
 #      the ball (was 1.8), 1.5 m/s with it (red_carry_speed_factor 0.75, like blue's carry).
 #      The learning rate falls linearly to 0 over the stage. Most training games start from a
 #      kickoff layout with red on the ball (blue defending, sometimes from upfield) or at
 #      midfield ([stage.train_start]); eval stays on the usual starts.
-#      Starts from stage 1's actor and critic (same scenario and reward); the warm start grows
-#      both for the new players. (The curriculum keeps its soccer_1v1 name so the stages share
-#      one run folder.)
+#      Starts from stage 3's actor and critic (same scenario and reward); the warm start grows
+#      both for the new players.
 #
-# Stage 1 starts from the free_ball stage of curriculum/keepaway_1v1.toml (init_from below), an
-# actor that already gets to a loose ball and keeps it from a red. Its red columns carry over
-# as they are, so it still knows about red; only the new soccer goals block (where the two goals
-# are) starts at zero weight. The critic starts fresh: keep-away's survival reward isn't soccer's
-# goal reward. There was a 1v0 empty-net stage first in the plan; it was dropped because going
-# 1v1 -> 1v0 -> 1v1 throws red's columns away and makes the actor relearn them.
+# Stage 3 starts from stage 2's actor, one that already gets to a loose ball and keeps it from a
+# red. Its red columns carry over as they are, so it still knows about red; only the new soccer
+# goals block (where the two goals are) starts at zero weight. The critic starts fresh at each
+# change of scenario or reward (stages 2 and 3): goto_target's -distance, keep-away's survival
+# and soccer's goals are different returns. A 1v0 empty-net stage before soccer was dropped:
+# going 1v1 -> 1v0 -> 1v1 throws red's columns away and makes the actor relearn them.
 #
-# No gate: the runner's gate scores survival (episode length), and in soccer a short episode
-# means somebody scored, either side. Watch win_rate / loss_rate in train.csv and eval.csv.
-#
-# init_from lives in runs/ (gitignored), so it needs that keep-away run first:
-#   python curriculum/runner.py curriculum/keepaway_1v1.toml --seed 0
-# or any other actor:  --init-from CHECKPOINT
+# The soccer stages have no gate: the runner's gate scores survival (episode length), and in
+# soccer a short episode means somebody scored, either side. Watch win_rate / loss_rate in
+# train.csv and eval.csv.
 #
 #   python curriculum/runner.py curriculum/soccer_1v1.toml --seed 0
-#   python curriculum/runner.py curriculum/soccer_1v1.toml --seed 0 --start-at 2  # keep stage 1
+#   python curriculum/runner.py curriculum/soccer_1v1.toml --seed 0 --start-at dribbling_red
+#       # keep stages 1-2 (go_to_target, free_ball)
 
 name = "soccer_1v1"
-config = "configs/soccer_1v1_dribble.toml"  # soccer 1v1, red_policy = "dribble", kicking on
-env = "pybullet"                            # soccer is PyBullet only
-init_from = "runs/curriculum_keepaway_1v1_pybullet_seed0/02_free_ball/checkpoints/final.pt"
+config = "configs/soccer_1v1_dribble.toml"  # the soccer stages' base: 1v1, red_policy = "dribble"
+env = "pybullet"                            # soccer is PyBullet only, and every stage kicks
+
+# Every stage
+[overrides.rl]
+kick_enabled = true         # the kick heads from stage 1 on (the soccer config has it already)
+
+[[stage]]
+name = "go_to_target"
+config = "configs/keepaway_1v1.toml"  # this stage's own base config, as in keepaway_1v1.toml
+total_steps = 200_000       # no threshold = no gate: always runs this many steps
+
+[stage.overrides.shared]
+scenario = "goto_target"
+n_red = 0                   # goto_target has no red; the warm start adds red's inputs for stage 2
+
+[stage.overrides.rl.reward]
+base = "goto_target"        # minus the distance to the ball each step
+
+[[stage]]
+name = "free_ball"
+config = "configs/keepaway_1v1.toml"
+total_steps = 1_500_000     # the cap; it usually ends sooner, when the gate passes at 3 m
+option = "max_ball_dist"
+levels = [1.0, 2.0, 3.0]    # metres from blue. Further was close to unwinnable: red (1.8 m/s) is
+                            # faster than blue carrying the ball (1.5 m/s)
+threshold = 0.5             # survival fraction: blue has to get to the ball before red does
+confidence = 2.0
+window = 50
+stop_when_passed = true     # on to soccer once it passes at 3 m
+
+[stage.overrides.shared.start]
+start_mix = 0.0             # every episode starts with a loose ball
+max_ball_dist = 3.0         # the stage's real task, which eval.csv measures: the ball within 3 m
 
 [[stage]]
 name = "dribbling_red"
