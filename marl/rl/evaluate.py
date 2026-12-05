@@ -31,6 +31,10 @@
 #   - 2026-11-28: Pylint (backlog task 13): RaceTracker sets its per-race
 #     fields in __init__ too (attribute-defined-outside-init); no behaviour
 #     change.
+#   - 2026-12-05: Self-play (docs/self_play_plan.md §4.5): run_episodes takes a
+#     red policy (red_policy: the actor through the mirror), a learned-red
+#     config plays the scripted red without one, and evaluate_head_to_head
+#     plays two actors on half-mirrored starts. (Austin Beinder)
 # ==============================================================================
 """Policy evaluation on fixed seeds (design #17, #23; walk-through steps 0 and 5).
 
@@ -65,8 +69,10 @@ from marl.rl.actions import actions_from_samples  # AI GENERATED (kick heads too
 from marl.rl.networks import Actor
 from marl.rl.reward import RewardModule, effective_terminal
 from marl.rl.rollout import EpisodeRecord, Featurizer, start_type_of
+from marl.rl.self_play import mirror_state, red_actions  # AI GENERATED (2026-12-05)
 
 Policy = Callable[[dict], dict]  # global state s -> ICD action dict
+RedPolicy = Callable[[dict], list]  # AI GENERATED (2026-12-05): s -> actions["red"] (world frame)
 StepObserver = Callable[[dict, dict, dict, bool, bool], None]  # (s, actions, s_next, terminated, truncated)
 START_TYPES = (START_POSSESSION, START_FREE_BALL, START_TARGET)
 
@@ -85,6 +91,15 @@ def actor_policy(actor: Actor, featurizer: Featurizer, deterministic: bool = Fal
     return policy
 
 
+### AI GENERATED (2026-12-05: self-play)
+def red_policy(actor: Actor, featurizer: Featurizer, deterministic: bool = False) -> RedPolicy:
+    """An actor playing red: it sees the mirrored state (red's own view) and its actions are
+    rotated back into the world (marl/rl/self_play.py)."""
+    blue = actor_policy(actor, featurizer, deterministic)
+    return lambda s: red_actions(blue(mirror_state(s)))
+### END AI GENERATED
+
+
 def run_episodes(
     env: Any,
     policy: Policy,
@@ -92,10 +107,20 @@ def run_episodes(
     reward_fn: RewardModule,
     seeds: Sequence[int],
     on_step: StepObserver | None = None,
+    red: RedPolicy | None = None,  # AI GENERATED (2026-12-05)
+    options: dict[str, Any] | None = None,  # AI GENERATED (2026-12-05)
 ) -> list[EpisodeRecord]:
     """Play one full episode per seed with ``policy``; works for learned and scripted policies.
-    ``on_step`` (if given) sees every transition; it can't change what is played."""
-    options = cfg.shared.start.to_reset_options()
+    ``on_step`` (if given) sees every transition; it can't change what is played.
+
+    Self-play (2026-12-05): ``red`` plays red (``red_policy``). Without it, a config whose red is
+    learned plays the scripted red (``rl.self_play.scripted_policy``), so eval.csv stays comparable
+    with the scripted stages. ``options`` replace the config's start options."""
+    ### AI GENERATED (2026-12-05)
+    options = dict(cfg.shared.start.to_reset_options() if options is None else options)
+    if red is None and cfg.shared.soccer.red_policy == "learned":
+        options["red_policy"] = cfg.rl.self_play.scripted_policy
+    ### END AI GENERATED
     records = []
     for seed in seeds:
         s, info = env.reset(seed=int(seed), options=options)
@@ -106,6 +131,8 @@ def run_episodes(
         memory = reward_fn.new_episode()
         while True:
             actions = policy(s)
+            if red is not None:  # AI GENERATED (2026-12-05)
+                actions["red"] = red(s)
             s_next, terminated, truncated, info = env.step(actions)
             eff = effective_terminal(terminated, truncated, cfg.rl.horizon_mode)
             # AI GENERATED (memory)
@@ -148,6 +175,29 @@ def evaluate_actor(
     with torch.random.fork_rng(devices=[]):  # restore the training RNG afterwards
         torch.manual_seed(cfg.run.eval_seed)
         return run_episodes(env, actor_policy(actor, featurizer, deterministic), cfg, reward_fn, seeds, on_step)
+
+
+### AI GENERATED (2026-12-05: self-play)
+def evaluate_head_to_head(
+    env: Any,
+    cfg: Config,
+    actor: Actor,
+    opponent: Actor,
+    featurizer: Featurizer,
+    reward_fn: RewardModule,
+    deterministic: bool = False,
+) -> list[EpisodeRecord]:
+    """``actor`` (blue) against ``opponent`` (red, through the mirror) on the evaluation seeds,
+    like ``evaluate_actor``. Half the starts are mirrored (``mirror_share = 0.5``), so neither
+    side gets the usual starts' head start: two equal actors draw level."""
+    seeds = eval_env_seeds(cfg.run.eval_seed, cfg.run.eval_episodes)
+    options = {**cfg.shared.start.to_reset_options(), "mirror_share": 0.5}
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(cfg.run.eval_seed)
+        return run_episodes(env, actor_policy(actor, featurizer, deterministic), cfg, reward_fn,
+                            seeds, red=red_policy(opponent, featurizer, deterministic),
+                            options=options)
+### END AI GENERATED
 
 
 def summarize(records: Sequence[EpisodeRecord], by_start: bool = False) -> dict[str, float]:

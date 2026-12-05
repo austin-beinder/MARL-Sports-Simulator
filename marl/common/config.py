@@ -54,6 +54,8 @@
 #   - 2026-11-28: Usage entries put in date order; no behaviour change.
 #   - 2026-12-05: Self-play (docs/self_play_plan.md): red_policy "learned" and
 #     shared.start.mirror_share. (Austin Beinder)
+#   - 2026-12-05: The [rl.self_play] table (the opponent pool, plan §4.4) and
+#     its checks. (Austin Beinder)
 # ==============================================================================
 """Configuration schema, TOML loading and validation.
 
@@ -98,6 +100,8 @@ OPTIONS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     # AI GENERATED (2026-11-23: soccer; "learned" 2026-12-05: self-play)
     "red_policy": (frozenset({"chase", "dribble", "learned"}), frozenset()),
     "lr_decay": (frozenset({"none", "linear"}), frozenset()),  # AI GENERATED (2026-11-24)
+    # AI GENERATED (2026-12-05): rl.self_play.mode (docs/self_play_plan.md §4.4)
+    "self_play_mode": (frozenset({"off", "frozen", "shared"}), frozenset()),
 }
 
 # Reward term names (#14). The registry in marl/rl/reward.py must match these
@@ -286,6 +290,29 @@ class PPOConfig:
     lr_decay: str = "none"
 
 
+### AI GENERATED (2026-12-05)
+@dataclass(frozen=True)
+class SelfPlayConfig:
+    """Soccer self-play (docs/self_play_plan.md §4.4): red is a learned policy too, the blue actor
+    seen through the mirror (marl/rl/self_play.py), against an opponent drawn per episode."""
+
+    # "off": red is the env's scripted policy. "frozen": red is a copy of the actor (the latest,
+    # or a pool snapshot) and only blue's experience trains. "shared": as frozen, and when red is
+    # the latest actor its experience trains the same network too (one network for both teams).
+    mode: str = "off"
+    latest_share: float = 0.8  # episodes against the current actor (OpenAI Five's 80%)
+    scripted_share: float = 0.05  # episodes against the scripted red (scripted_policy)
+    snapshot_every: int = 10  # PPO iterations between snapshots added to the pool
+    pool_size: int = 50  # the newest snapshots kept (the stage's first actor is always kept)
+    # Bansal et al.'s delta: a pool opponent is drawn uniformly from the newest pool_recent
+    # fraction of the pool (1.0 = the whole pool)
+    pool_recent: float = 0.5
+    scripted_policy: str = "dribble"  # red's policy in scripted episodes and in eval.csv
+    # Head-to-head evaluation: also play the actor from about this many PPO iterations back
+    eval_lag: int = 50
+### END AI GENERATED
+
+
 @dataclass(frozen=True)
 class RLConfig:
     horizon_seconds: float = 5.0  # gamma is derived from this (#19)
@@ -314,6 +341,7 @@ class RLConfig:
     ### END AI GENERATED
     reward: RewardConfig = field(default_factory=RewardConfig)
     ppo: PPOConfig = field(default_factory=PPOConfig)
+    self_play: SelfPlayConfig = field(default_factory=SelfPlayConfig)  # AI GENERATED (2026-12-05)
 
 
 @dataclass(frozen=True)
@@ -627,6 +655,8 @@ def _validate_rl(cfg: Config) -> None:
              or not any(t.name == "pbrs_ball_to_goal" and t.enabled for t in rw.shaping),
              "the pbrs_ball_to_goal shaping term needs the soccer scenario")
 
+    _validate_self_play(cfg)  # AI GENERATED (2026-12-05)
+
     p = rl.ppo
     for name in ("rollout_steps", "num_minibatches", "update_epochs"):
         _require(getattr(p, name) >= 1, f"rl.ppo.{name} must be >= 1")
@@ -642,6 +672,34 @@ def _validate_rl(cfg: Config) -> None:
     _require(p.ent_coef >= 0, "rl.ppo.ent_coef must be >= 0")
     _check_option("lr_decay", p.lr_decay)  # AI GENERATED (2026-11-24)
     _require(len(p.hidden_sizes) >= 1 and all(h >= 1 for h in p.hidden_sizes), "rl.ppo.hidden_sizes must be positive")
+
+
+### AI GENERATED (2026-12-05)
+def _validate_self_play(cfg: Config) -> None:
+    """rl.self_play (docs/self_play_plan.md): soccer, a learned red, mirrored views."""
+    sp, s, rl = cfg.rl.self_play, cfg.shared, cfg.rl
+    _check_option("self_play_mode", sp.mode)
+    learned = s.soccer.red_policy == "learned"
+    _require(learned == (sp.mode != "off"),
+             "shared.soccer.red_policy = 'learned' and rl.self_play.mode != 'off' go together "
+             "(only self-play sends red's actions)")
+    if sp.mode == "off":
+        return
+    _require(s.scenario == "soccer", "rl.self_play needs the soccer scenario")
+    _require(s.n_blue == s.n_red, "rl.self_play needs n_blue = n_red (one network for both teams)")
+    _require(not rl.passer_obs and not rl.call_enabled,
+             "rl.self_play can't use rl.passer_obs or rl.call_enabled (the env has no red passer "
+             "or calls to mirror)")
+    _require(0.0 <= sp.latest_share <= 1.0 and 0.0 <= sp.scripted_share <= 1.0
+             and sp.latest_share + sp.scripted_share <= 1.0,
+             "rl.self_play.latest_share and scripted_share must be in [0, 1], summing to <= 1")
+    _require(sp.snapshot_every >= 1, "rl.self_play.snapshot_every must be >= 1")
+    _require(sp.pool_size >= 1, "rl.self_play.pool_size must be >= 1")
+    _require(0.0 < sp.pool_recent <= 1.0, "rl.self_play.pool_recent must be in (0, 1]")
+    _require(sp.scripted_policy in ("chase", "dribble"),
+             "rl.self_play.scripted_policy must be 'chase' or 'dribble'")
+    _require(sp.eval_lag >= 1, "rl.self_play.eval_lag must be >= 1")
+### END AI GENERATED
 
 
 def _validate_run(cfg: Config) -> None:

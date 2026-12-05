@@ -8,22 +8,31 @@
 #     (docs/self_play_plan.md): the env side (a learned red through the ICD,
 #     the red_policy reset option, mirrored spawns, config checks) and the
 #     mirror (red's view of s, info and its actions).
+#   - 2026-12-05: The rl.self_play checks, the opponent pool, evaluation
+#     against the scripted red and head to head, a tiny frozen self-play run.
 # ==============================================================================
 """Soccer self-play (docs/self_play_plan.md): a learned red through the ICD, mirrored spawns,
 the mirror (red's view)."""
 
+import csv
+
 import numpy as np
 import pytest
+import torch
 
+from marl.baselines import make_baseline
 from marl.common.config import config_from_dict
 from marl.common.spawn import (START_FREE_BALL, START_KICKOFF_BLUE, START_KICKOFF_RED,
                                START_KICKOFF_RED_UPFIELD, START_POSSESSION, Spawn, mirror_spawn,
                                sample_spawn)
 from marl.envs import make_env
+from marl.rl.evaluate import evaluate_head_to_head, run_episodes
+from marl.rl.networks import build_networks
 from marl.rl.obs import OWN_POSSESSION
 from marl.rl.reward import PassMemory, RewardModule
 from marl.rl.rollout import Featurizer
-from marl.rl.self_play import mirror_info, mirror_state, red_actions
+from marl.rl.self_play import OpponentPool, mirror_info, mirror_state, red_actions
+from marl.rl.train import train
 
 
 def soccer(shared=None, rl=None, run=None):
@@ -39,7 +48,8 @@ def team_actions(n, move=(0.0, 0.0), trigger=0, kick=(0.0, 0.0)):
 
 @pytest.fixture
 def learned_env():
-    env = make_env(soccer(shared={"soccer": {"red_policy": "learned"}}))
+    env = make_env(soccer(shared={"soccer": {"red_policy": "learned"}},
+                          rl={"self_play": {"mode": "frozen"}}))
     yield env
     env.close()
 
@@ -108,7 +118,8 @@ def test_red_policy_reset_option(learned_env):
 
 
 def test_learned_red_config():
-    assert soccer(shared={"soccer": {"red_policy": "learned"}}).shared.soccer.red_policy == "learned"
+    assert soccer(shared={"soccer": {"red_policy": "learned"}},
+                  rl={"self_play": {"mode": "frozen"}}).shared.soccer.red_policy == "learned"
     with pytest.raises(ValueError, match="learned"):
         config_from_dict({"shared": {"soccer": {"red_policy": "learned"}}})  # keep-away
 
@@ -274,3 +285,110 @@ def test_red_reward_is_blues_mirror():
     red = rewards.parts(mirror_state(s), acts, mirror_state(s_next), False, False,
                         mirror_info(no_event, 2), rewards.new_episode())
     assert red.shaping > 0 > blue.shaping
+
+
+# --- The opponent pool and frozen self-play (plan §4.2-§4.5) -----------------------------------
+def self_play_cfg(mode="frozen", n=1, self_play=None, run=None, shared=None, ppo=None):
+    return soccer(shared={"n_blue": n, "n_red": n, "soccer": {"red_policy": "learned"},
+                          "max_episode_steps": 60, **(shared or {})},
+                  rl={"self_play": {"mode": mode, **(self_play or {})},
+                      "ppo": {"rollout_steps": 128, "num_minibatches": 4, "update_epochs": 2,
+                              **(ppo or {})}},
+                  run={"total_steps": 384, "eval_every": 1, "eval_episodes": 4, **(run or {})})
+
+
+def test_self_play_config_checks():
+    self_play_cfg()
+    with pytest.raises(ValueError, match="go together"):
+        soccer(shared={"soccer": {"red_policy": "learned"}})
+    with pytest.raises(ValueError, match="go together"):
+        soccer(rl={"self_play": {"mode": "shared"}})
+    with pytest.raises(ValueError, match="n_blue = n_red"):
+        soccer(shared={"n_blue": 2, "n_red": 1, "soccer": {"red_policy": "learned"}},
+               rl={"self_play": {"mode": "shared"}})
+    with pytest.raises(ValueError, match="passer_obs"):
+        soccer(shared={"soccer": {"red_policy": "learned"}},
+               rl={"self_play": {"mode": "frozen"}, "passer_obs": True})
+    with pytest.raises(ValueError, match="sum"):
+        self_play_cfg(self_play={"latest_share": 0.8, "scripted_share": 0.3})
+    with pytest.raises(ValueError, match="self_play_mode|mode"):
+        self_play_cfg(mode="league")
+
+
+def test_pool_draws_by_share_and_keeps_the_start():
+    cfg = self_play_cfg(self_play={"latest_share": 0.5, "scripted_share": 0.2, "pool_size": 3,
+                                   "pool_recent": 0.5})
+    featurize = Featurizer(cfg)
+    actor, _ = build_networks(cfg, featurize.obs_dim, featurize.state_dim)
+    pool = OpponentPool(cfg, actor)
+    for it in range(0, 60, 10):
+        pool.add(actor, it)
+    assert [o.iteration for o in pool.snapshots] == [0, 30, 40, 50]  # the start + the newest 3
+    assert pool.start.iteration == 0 and pool.lagged(55).iteration == 0  # eval_lag 50
+    assert pool.lagged(100).iteration == 50
+    rng = np.random.default_rng(0)
+    picks = [pool.pick(rng) for _ in range(4000)]
+    kinds = [o.kind for o in picks]
+    assert abs(kinds.count("latest") / 4000 - 0.5) < 0.03
+    assert abs(kinds.count("scripted") / 4000 - 0.2) < 0.03
+    # pool_recent 0.5 of 4 snapshots: the newest 2
+    assert {o.iteration for o in picks if o.kind == "pool"} == {40, 50}
+    assert all(o.actor is actor for o in picks if o.kind == "latest")
+
+
+def test_a_snapshot_is_a_frozen_copy():
+    cfg = self_play_cfg()
+    featurize = Featurizer(cfg)
+    actor, _ = build_networks(cfg, featurize.obs_dim, featurize.state_dim)
+    pool = OpponentPool(cfg, actor)
+    pool.add(actor, 0)
+    with torch.no_grad():
+        for param in actor.parameters():
+            param.add_(1.0)
+    snap = pool.start.actor
+    assert snap is not actor
+    assert not torch.equal(next(snap.parameters()), next(actor.parameters()))
+    assert not any(param.requires_grad for param in snap.parameters())
+
+
+def test_eval_without_a_red_plays_the_scripted_red():
+    cfg = self_play_cfg(self_play={"scripted_policy": "dribble"})
+    env = make_env(cfg)
+    try:
+        records = run_episodes(env, make_baseline("still", cfg.shared), cfg, RewardModule(cfg),
+                               range(3))
+    finally:
+        env.close()
+    assert all(r.outcome in ("win", "loss", "draw") for r in records)
+
+
+def test_head_to_head_of_an_actor_with_itself():
+    cfg = self_play_cfg(n=2)
+    featurize = Featurizer(cfg)
+    actor, _ = build_networks(cfg, featurize.obs_dim, featurize.state_dim)
+    env = make_env(cfg)
+    try:
+        records = evaluate_head_to_head(env, cfg, actor, actor, featurize, RewardModule(cfg))
+    finally:
+        env.close()
+    assert len(records) == cfg.run.eval_episodes
+
+
+@pytest.mark.parametrize("mode", ["frozen"])
+def test_tiny_self_play_training_run(tmp_path, mode):
+    cfg = self_play_cfg(mode=mode, n=2,
+                        self_play={"latest_share": 0.4, "scripted_share": 0.3,
+                                   "snapshot_every": 1, "eval_lag": 1},
+                        shared={"start": {"mirror_share": 0.5}})
+    result = train(cfg, tmp_path / mode, log=lambda _msg: None)
+    with open(tmp_path / mode / "train.csv", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    with open(tmp_path / mode / "eval.csv", encoding="utf-8") as f:
+        evals = list(csv.DictReader(f))
+    assert len(rows) == 3 and result.iterations == 3
+    for kind in ("latest", "pool", "scripted"):
+        assert f"ep_win_rate_vs_{kind}" in rows[0]
+    assert sum(int(r[f"ep_n_vs_{k}"]) for r in rows for k in ("latest", "pool", "scripted")) > 0
+    for name in ("start", "lag"):
+        assert f"win_rate_vs_{name}" in evals[0]
+    assert evals[-1]["lag_iteration"] == "2"  # eval_lag 1: the snapshot one iteration back

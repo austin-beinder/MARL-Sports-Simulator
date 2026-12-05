@@ -35,6 +35,10 @@
 #     Pylint (backlog task 13): RolloutCollector sets its per-episode fields
 #     in __init__ too (attribute-defined-outside-init); no behaviour change.
 #     Usage entries put in date order.
+#   - 2026-12-05: Self-play (docs/self_play_plan.md §4.3): each episode draws
+#     its red from the opponent pool; a learned red acts on the mirrored state
+#     (marl/rl/self_play.py), a scripted one is set by reset's red_policy
+#     option. EpisodeRecord.opponent says which. (Austin Beinder)
 # ==============================================================================
 """Rollout collection: step the env with the current policy and fill the buffer.
 
@@ -52,6 +56,11 @@ Per control step t (walk-through step 2):
 An episode can span two rollouts: the collector keeps the live state between
 ``collect`` calls. Rollout cuts are NOT episode ends and are never logged as
 truncations (#12).
+
+Self-play (2026-12-05, ``rl.self_play``, docs/self_play_plan.md §4.3): every episode draws its red
+from the ``OpponentPool``. A learned red (the current actor or a frozen snapshot) acts on the
+mirrored state (``mirror_state``: red's own view, attacking east), and its actions are rotated back
+into ``actions["red"]``; a scripted red is the env's own (reset's ``red_policy`` option).
 """
 
 from __future__ import annotations
@@ -72,6 +81,9 @@ from marl.rl.networks import CALL, MOVE, Actor, Critic, critic_input, critic_inp
 from marl.rl.obs import ObsBuilder
 # AI GENERATED (blue_pickup; PassMemory 2026-11-15)
 from marl.rl.reward import PassMemory, RewardModule, blue_pickup, effective_terminal
+### AI GENERATED (2026-12-05: self-play)
+from marl.rl.self_play import SCRIPTED, Opponent, OpponentPool, mirror_state, red_actions
+### END AI GENERATED
 from marl.rl.state import StateFlattener, parse_state
 
 
@@ -129,6 +141,8 @@ class EpisodeRecord:
     ### END AI GENERATED
     # AI GENERATED (2026-11-23): soccer: "win", "loss" or "draw"; None in other scenarios
     outcome: str | None = None
+    # AI GENERATED (2026-12-05): self-play: the opponent kind ("latest", "pool" or "scripted")
+    opponent: str | None = None
 
 
 @dataclass(frozen=True)
@@ -154,6 +168,10 @@ class RolloutCollector:
         critic: Critic,
         reward_fn: RewardModule,
         seed_rng: np.random.Generator,
+        ### AI GENERATED (2026-12-05: self-play)
+        pool: OpponentPool | None = None,
+        opponent_rng: np.random.Generator | None = None,
+        ### END AI GENERATED
     ):
         self.env, self.cfg = env, cfg
         self.actor, self.critic, self.reward_fn = actor, critic, reward_fn
@@ -169,6 +187,12 @@ class RolloutCollector:
         self._cin: np.ndarray | None = None
         self._start_type: str | None = None
         self._ep_base = 0.0
+        ### AI GENERATED (2026-12-05: self-play; the opponent is drawn per episode)
+        if (pool is None) != (opponent_rng is None):
+            raise ValueError("give both pool and opponent_rng, or neither")
+        self.pool, self._opponent_rng = pool, opponent_rng
+        self._opponent: Opponent | None = None
+        ### END AI GENERATED
 
     ### AI GENERATED
     def set_reset_options(self, options: dict[str, Any]) -> None:
@@ -199,6 +223,13 @@ class RolloutCollector:
             move = samples[MOVE].numpy()
             actions = actions_from_samples(samples)  # AI GENERATED (kick heads too)
             speed += float(commanded_speed_fraction(move).mean())
+            ### AI GENERATED (2026-12-05: a learned red acts on its own, mirrored view)
+            if self._opponent is not None and self._opponent.kind != SCRIPTED:
+                red_obs, _ = self.featurize(mirror_state(s))
+                with torch.no_grad():
+                    red_samples, _ = self._opponent.actor.act(torch.from_numpy(red_obs))
+                actions["red"] = red_actions(actions_from_samples(red_samples))
+            ### END AI GENERATED
 
             s_next, terminated, truncated, info = self.env.step(actions)
             kicks += sum(info["kick_applied"])  # AI GENERATED
@@ -243,6 +274,8 @@ class RolloutCollector:
                         called=self._reward_memory.called,  # AI GENERATED (2026-11-13)
                         miscalled=self._reward_memory.miscalled,  # AI GENERATED (2026-11-13)
                         outcome=self._reward_memory.outcome,  # AI GENERATED (2026-11-23)
+                        # AI GENERATED (2026-12-05)
+                        opponent=None if self._opponent is None else self._opponent.kind,
                     )
                 )
                 self._s = None  # no auto-reset (ICD §4): the next step starts a new episode
@@ -255,7 +288,14 @@ class RolloutCollector:
 
     def _begin_episode(self) -> None:
         seed = int(self._seed_rng.integers(0, 2**31 - 1))
-        self._s, info = self.env.reset(seed=seed, options=self._reset_options)
+        ### AI GENERATED (2026-12-05: self-play: this episode's red)
+        options = self._reset_options
+        if self.pool is not None:
+            self._opponent = self.pool.pick(self._opponent_rng)
+            if self._opponent.kind == SCRIPTED:
+                options = {**options, "red_policy": self.cfg.rl.self_play.scripted_policy}
+        self._s, info = self.env.reset(seed=seed, options=options)
+        ### END AI GENERATED
         # AI GENERATED (2026-11-24): a soccer kickoff layout names itself in reset's info
         self._start_type = info.get("start_type") or start_type_of(self._s, self.cfg.shared.scenario)
         self._ep_base = 0.0  # unscaled base rewards summed over the episode (it may span rollouts)
