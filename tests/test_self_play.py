@@ -12,6 +12,8 @@
 #     against the scripted red and head to head, a tiny frozen self-play run.
 #   - 2026-12-05: Shared self-play: red's rows and reward in the buffer, the
 #     masked minibatches, a tiny shared run.
+#   - 2026-12-05: watch_episodes with a learned red; the soccer figure of a
+#     self-play run.
 # ==============================================================================
 """Soccer self-play (docs/self_play_plan.md): a learned red through the ICD, mirrored spawns,
 the mirror (red's view), the opponent pool, and shared training (red's rows in the buffer)."""
@@ -28,14 +30,16 @@ from marl.common.spawn import (START_FREE_BALL, START_KICKOFF_BLUE, START_KICKOF
                                START_KICKOFF_RED_UPFIELD, START_POSSESSION, Spawn, mirror_spawn,
                                sample_spawn)
 from marl.envs import make_env
+from marl.reporting.plots import fig_soccer_stages
 from marl.rl.buffer import RolloutBuffer, valid_rows
-from marl.rl.evaluate import evaluate_head_to_head, run_episodes
+from marl.rl.evaluate import actor_policy, evaluate_head_to_head, red_policy, run_episodes
 from marl.rl.networks import build_networks
 from marl.rl.obs import OWN_POSSESSION
 from marl.rl.reward import PassMemory, RewardModule
 from marl.rl.rollout import Featurizer
 from marl.rl.self_play import OpponentPool, mirror_info, mirror_state, red_actions
 from marl.rl.train import train
+from marl.watch import watch_episodes
 
 
 def soccer(shared=None, rl=None, run=None):
@@ -400,6 +404,7 @@ def test_tiny_self_play_training_run(tmp_path, mode):
         assert 0 < sum(trained) and all(0 <= x <= 1 for x in trained)
     else:
         assert "red_rows_trained" not in rows[0]
+    assert fig_soccer_stages(tmp_path / mode, tmp_path).is_file()  # the self-play panel
 
 
 # --- Shared self-play: red's rows train too (plan §4.4) ----------------------------------------
@@ -445,3 +450,19 @@ def test_without_red_rows_the_split_is_unchanged():
                   truncated=False, effective_terminal=False)
     assert split(plain) == split(_shared_buffer(lambda t: True))
 
+
+# --- Watching self-play (marl/watch.py) --------------------------------------------------------
+@pytest.mark.parametrize("with_red", [True, False])
+def test_watch_plays_red_with_an_actor_or_the_scripted_red(with_red):
+    cfg = self_play_cfg()
+    featurize = Featurizer(cfg)
+    actor, _ = build_networks(cfg, featurize.obs_dim, featurize.state_dim)
+    red = red_policy(actor, featurize) if with_red else None
+    env = make_env(cfg)
+    try:
+        results = watch_episodes(env, actor_policy(actor, featurize), range(2), cfg,
+                                 speed=float("inf"), log=lambda _m: None, sleep=lambda _s: None,
+                                 red=red)
+    finally:
+        env.close()
+    assert len(results) == 2

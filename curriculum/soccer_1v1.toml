@@ -17,6 +17,8 @@
 #   - 2026-11-29: No init_from any more: the keep-away curriculum's first two
 #     stages (go_to_target, free_ball) are stages 1-2 here, so one run trains
 #     from a fresh network to 2v2 soccer.
+#   - 2026-12-05: Stage 5, self_play: 2v2 against the actor itself through the
+#     mirror, the shared mode of docs/self_play_plan.md.
 # ==============================================================================
 # Soccer from a fresh network (see the docstring in runner.py for how stages work). Stages 1-2 are
 # the first two stages of curriculum/keepaway_1v1.toml, with the same settings (their own base
@@ -36,6 +38,12 @@
 #      midfield ([stage.train_start]); eval stays on the usual starts.
 #      Starts from stage 3's actor and critic (same scenario and reward); the warm start grows
 #      both for the new players.
+#   5. self_play: 2v2 against itself (docs/self_play_plan.md). Red is the same actor, seeing the
+#      game rotated 180 degrees with the teams swapped, so it too attacks "east"; it moves under
+#      blue's speed rules. Each game's red is the latest actor (80%; its experience trains the
+#      network too), a snapshot from the pool (15%) or the scripted dribbling red (5%). eval.csv
+#      still plays the scripted red, plus head to head against stage 4's actor (_vs_start) and the
+#      actor 50 iterations back (_vs_lag).
 #
 # Stage 3 starts from stage 2's actor, one that already gets to a loose ball and keeps it from a
 # red. Its red columns carry over as they are, so it still knows about red; only the new soccer
@@ -51,6 +59,8 @@
 #   python curriculum/runner.py curriculum/soccer_1v1.toml --seed 0
 #   python curriculum/runner.py curriculum/soccer_1v1.toml --seed 0 --start-at dribbling_red
 #       # keep stages 1-2 (go_to_target, free_ball)
+#   python curriculum/runner.py curriculum/soccer_1v1.toml --seed 0 --start-at self_play
+#       # keep stages 1-4: self-play from two_v_two's actor
 
 name = "soccer_1v1"
 config = "configs/soccer_1v1_dribble.toml"  # the soccer stages' base: 1v1, red_policy = "dribble"
@@ -131,3 +141,39 @@ upfield_share = 0.5             # half of those put 1 or 2 blues upfield (past t
                                 # able to reach its goal mouth 0.5 s before red could carry it in.
                                 # So ~26% of training games are plain defending, ~26% defending from
                                 # upfield, ~28% blue on the ball, 20% the usual starts
+
+[[stage]]
+name = "self_play"
+total_steps = 1_000_000     # no gate, like the other soccer stages
+
+[stage.overrides.shared]
+n_blue = 2                  # self-play needs n_blue = n_red: one network plays both teams
+n_red = 2
+red_max_speed = 2.0         # the scripted red's speeds, as in two_v_two (its 5% of training games
+                            # and eval.csv); a learned red moves under blue's own speed rules
+
+[stage.overrides.shared.soccer]
+red_policy = "learned"      # red is the actor too, through the mirror (marl/rl/self_play.py)
+red_carry_speed_factor = 0.75
+
+[stage.overrides.rl.self_play]
+mode = "shared"             # red's experience trains the same network when red is the latest actor.
+                            # The defaults: 80% of games against the latest actor, 5% against the
+                            # scripted dribbling red, 15% against a snapshot from the newest half of
+                            # the pool (a snapshot every 10 iterations, the newest 50 kept)
+
+[stage.overrides.rl.ppo]
+lr_decay = "linear"         # as in two_v_two
+
+[stage.overrides.run]
+eval_every = 20             # each evaluation plays 3 x 50 games (scripted red, start actor, lagged)
+
+# Training starts only (eval.csv keeps the usual starts against the scripted red, comparable with
+# two_v_two). two_v_two's kickoff layouts, with half of all starts mirrored (teams swapped,
+# rotated 180 deg), so every layout is as likely from either side.
+[stage.train_start]
+mirror_share = 0.5
+soccer_start_mix = 0.8
+ball_spot_weights = [2, 2, 1]
+red_ball_share = 0.65
+upfield_share = 0.5

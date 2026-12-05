@@ -12,6 +12,9 @@
 #   - 2026-11-25: Citation cleanup (backlog task 9): dropped the Prompt summary
 #     and Human review lines; one Usage entry per PR, oldest first; no behaviour
 #     change. (JC Stinson III)
+#   - 2026-12-05: Self-play: a learned-red checkpoint plays red itself (through
+#     the mirror) unless --scripted-red; --red-from plays red from another
+#     checkpoint, any soccer run with n_blue = n_red.
 # ==============================================================================
 ### AI GENERATED
 """Watch a policy play keep-away in the PyBullet GUI, in real time.
@@ -21,9 +24,15 @@
     python scripts/watch.py runs/.../checkpoints/iter_00100.pt --deterministic
     python scripts/watch.py --baseline flee                              # a scripted policy
     python scripts/watch.py runs/keepaway_1v1_pybullet_seed0 --start free  # always a loose ball
+    python scripts/watch.py runs/curriculum_soccer_1v1_pybullet_seed0/05_self_play  # vs itself
+    python scripts/watch.py runs/.../05_self_play --scripted-red         # vs the dribbling red
+    python scripts/watch.py runs/.../05_self_play --red-from runs/.../04_two_v_two  # vs an older actor
 
 A run directory plays its newest checkpoint (``final.pt`` if training finished, else the
-highest ``iter_*.pt``), so it also works while that run is still training. The game is
+highest ``iter_*.pt``), so it also works while that run is still training. Self-play
+(2026-12-05): a run whose red is learned plays red with the same actor, seeing the game from
+red's side (``--scripted-red`` plays the scripted red instead), and ``--red-from`` plays red from
+another run or checkpoint (soccer, with as many blues as reds). The game is
 always shown in PyBullet, whichever env the run trained on. Every episode prints its seed,
 so ``--seed`` can replay it exactly.
 """
@@ -43,7 +52,7 @@ from marl.baselines import baselines_for, make_baseline
 from marl.common.config import Config, load_config, with_overrides
 from marl.envs import make_env
 from marl.rl.checkpoint import load_actor
-from marl.rl.evaluate import Policy, actor_policy
+from marl.rl.evaluate import Policy, RedPolicy, actor_policy, red_policy  # AI GENERATED (red)
 
 _ITER = re.compile(r"iter_(\d+)\.pt")
 
@@ -62,19 +71,29 @@ def latest_checkpoint(run_dir: Path) -> Path:
 def watch_episodes(
     env, policy: Policy, seeds: Sequence[int], cfg: Config, *, speed: float = 1.0,
     log: Callable[[str], None] = print, sleep: Callable[[float], None] = time.sleep,
+    red: RedPolicy | None = None,  # AI GENERATED (2026-12-05)
 ) -> list[dict]:
-    """Play one episode per seed, paced to ``speed`` x real time (``inf`` = no pacing)."""
+    """Play one episode per seed, paced to ``speed`` x real time (``inf`` = no pacing).
+    ``red`` (2026-12-05) plays a learned red; without it a learned-red config plays the scripted
+    red (``rl.self_play.scripted_policy``)."""
     dt = cfg.shared.dt_control / speed
     max_steps = cfg.shared.max_episode_steps
+    ### AI GENERATED (2026-12-05)
+    options = cfg.shared.start.to_reset_options()
+    if red is None and cfg.shared.soccer.red_policy == "learned":
+        options["red_policy"] = cfg.rl.self_play.scripted_policy
+    ### END AI GENERATED
     results = []
     for seed in seeds:
         torch.manual_seed(seed)  # a stochastic policy replays exactly with the same --seed
-        s, _ = env.reset(seed=int(seed), options=cfg.shared.start.to_reset_options())
+        s, _ = env.reset(seed=int(seed), options=options)  # AI GENERATED (2026-12-05: options)
         start = "blue has the ball" if any(b["has_possession"] for b in s["blue"]) else "loose ball"
         while True:
             t0 = time.perf_counter()
             with torch.no_grad():
                 actions = policy(s)
+                if red is not None:  # AI GENERATED (2026-12-05)
+                    actions["red"] = red(s)
             s, terminated, truncated, info = env.step(actions)
             if terminated or truncated:
                 break
@@ -112,6 +131,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--deterministic", action="store_true", help="play the Beta-mean action instead of sampling")
     ap.add_argument("--speed", type=float, default=1.0, help="playback speed, 1 = real time (default 1)")
     ap.add_argument("--debug", action="store_true", help="turn on the sim's collision prints")
+    ### AI GENERATED (2026-12-05: self-play)
+    ap.add_argument("--red-from", type=Path, metavar="RUN_OR_CHECKPOINT",
+                    help="soccer: red is this run's newest (or this checkpoint's) actor, seeing the "
+                         "game from its side (default for a self-play run: the same actor)")
+    ap.add_argument("--scripted-red", action="store_true",
+                    help="a self-play run plays the scripted red instead of itself")
+    ### END AI GENERATED
     args = ap.parse_args(argv)
 
     if (args.run is None) == (args.baseline is None):
@@ -137,6 +163,29 @@ def main(argv: Sequence[str] | None = None) -> int:
         policy = actor_policy(actor, featurizer, deterministic=args.deterministic)
         what = f"{ckpt} ({'deterministic' if args.deterministic else 'stochastic'}, trained on {cfg.run.env})"
 
+    ### AI GENERATED (2026-12-05: who plays red)
+    red = None
+    if args.red_from is not None and args.scripted_red:
+        ap.error("give --red-from or --scripted-red, not both")
+    if args.red_from is not None:
+        if cfg.shared.scenario != "soccer" or cfg.shared.n_blue != cfg.shared.n_red:
+            ap.error("--red-from needs a soccer run with as many blues as reds")
+        red_ckpt = args.red_from if args.red_from.suffix == ".pt" else latest_checkpoint(args.red_from)
+        red_cfg, red_actor, red_featurizer = load_actor(red_ckpt)
+        if (red_cfg.shared.n_blue, red_cfg.shared.n_red) != (cfg.shared.n_blue, cfg.shared.n_red):
+            ap.error(f"--red-from {red_ckpt} plays {red_cfg.shared.n_blue}v{red_cfg.shared.n_red}, "
+                     f"this game is {cfg.shared.n_blue}v{cfg.shared.n_red}")
+        red = red_policy(red_actor, red_featurizer, deterministic=args.deterministic)
+        if cfg.shared.soccer.red_policy != "learned":  # e.g. a scripted-red run against a newer actor
+            cfg = with_overrides(cfg, {"shared": {"soccer": {"red_policy": "learned"}},
+                                       "rl": {"self_play": {"mode": "frozen"}}})
+        what += f", red: {red_ckpt}"
+    elif (cfg.shared.soccer.red_policy == "learned" and not args.scripted_red
+          and args.baseline is None):  # a baseline plays the scripted red
+        red = red_policy(actor, featurizer, deterministic=args.deterministic)
+        what += ", red: the same actor"
+    ### END AI GENERATED
+
     if args.start is not None:  # start_mix is the chance of a possession start (ICD §9)
         cfg = with_overrides(cfg, {"shared": {"start": {"start_mix": 0.0 if args.start == "free" else 1.0}}})
     first = args.seed if args.seed is not None else int(np.random.default_rng().integers(0, 2**31 - 1 - args.episodes))
@@ -147,7 +196,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     import pybullet  # only for its error type: closing the GUI window makes the next call raise it
 
     try:
-        watch_episodes(env, policy, seeds, cfg, speed=args.speed)
+        watch_episodes(env, policy, seeds, cfg, speed=args.speed, red=red)  # AI GENERATED (red)
     except (KeyboardInterrupt, pybullet.error):
         print("[watch] stopped")
     finally:

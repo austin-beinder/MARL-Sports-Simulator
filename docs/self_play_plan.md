@@ -8,11 +8,14 @@ Usage:
     literature review, the mirrored-perspective design, the opponent pool, the PR breakdown.
     The two variants (red = past blue snapshot; all players learning at once) are the
     student's ideas; the decisions in §9 are left to the student.
+  - 2026-12-05: Brought §4 in line with what was built (the pool is in memory only, the
+    eval and train.csv columns), recorded the decisions in §9, and wrote up the first runs
+    in §10.
 -->
 
 # Self-play stage plan: red as a learned policy
 
-Status: **accepted** (decisions in §9); being built in five PRs (§7). Soccer only (keep-away is not symmetric: see §8).
+Status: **built** in five PRs (§7), decisions in §9, first results in §10. Soccer only (keep-away is not symmetric: see §8).
 
 ## 0. Summary
 
@@ -137,10 +140,11 @@ mirror(info): swap team labels in every event (kick agent, possession_change fro
 Following the team's preference for few modules, all of this lives in one file:
 
 - the mirror functions (§3);
-- `OpponentPool`: frozen actor snapshots (state dicts in memory, so small at 64×64, and also
-  written to `checkpoints/pool/` so a restart can rebuild the pool), plus an optional
-  `"scripted"` entry that hands red back to the game's `dribble` policy for that episode;
-- `pick_opponent(rng)`, which returns `latest`, a snapshot, or `scripted`, following §4.4.
+- `OpponentPool`: frozen actor snapshots (deep copies in memory, small at 64×64; as built,
+  not written to disk: `train()` has no resume, and `checkpoints/iter_*.pt` already keep the
+  same actors), plus `"scripted"`, which hands red back to the game's `dribble` policy for
+  that episode;
+- `OpponentPool.pick(rng)`, which returns `latest`, a snapshot, or `scripted`, following §4.4.
 
 ### 4.3 Rollout changes (`marl/rl/rollout.py`)
 
@@ -164,7 +168,7 @@ A scripted opponent episode sends no `"red"` actions; that episode runs with
 | key | default | meaning |
 | --- | --- | --- |
 | `mode` | `"off"` | `"frozen"`: idea 1, red is always a frozen snapshot and only blue's rows train. `"shared"`: idea 2, when red is the latest self its rows go in the buffer too |
-| `latest_share` | 0.8 | share of episodes against the current policy (OpenAI Five's 80/20). Must be 0 in `"frozen"` |
+| `latest_share` | 0.8 | share of episodes against the current policy (OpenAI Five's 80/20). In `"frozen"` red's rows never train either way; set 0 for pure idea 1 |
 | `scripted_share` | 0.05 | share against the scripted `dribble` red, so blue doesn't forget how to stop a straight dribble |
 | `snapshot_every` | 10 | PPO iterations between snapshots added to the pool |
 | `pool_size` | 50 | most snapshots kept (oldest dropped) |
@@ -203,13 +207,19 @@ should report:
 1. **vs the scripted dribble red** (the current `win_rate` / `loss_rate` / `draw_rate`, the
    absolute anchor that compares with the earlier stages);
 2. **vs the stage's starting actor** (`win_rate_vs_start`): should rise above 50%;
-3. **vs the snapshot from K iterations back** (`win_rate_vs_prev`): stays above 50% if training
-   keeps improving rather than cycling.
+3. **vs the snapshot from K iterations back** (`win_rate_vs_lag`, K = `eval_lag` = 50; the
+   snapshot's iteration is `lag_iteration`): stays above 50% if training keeps improving rather
+   than cycling.
+
+As built, the head-to-head games (2 and 3) use half-mirrored starts, so two equal actors draw
+level.
 
 Optionally, later: Elo over the saved snapshots from a round-robin after training, a
 `scripts/` tool rather than part of training.
 
-`train.csv` adds `opp_latest_share` (the realised mix) and the win rate per opponent type.
+`train.csv` adds the episode count and win / loss rates per opponent kind
+(`ep_n_vs_<kind>`, `ep_win_rate_vs_<kind>`, `ep_loss_rate_vs_<kind>`) and, in shared mode,
+`red_rows_trained`.
 
 ## 5. Curriculum integration
 
@@ -243,7 +253,7 @@ Optionally, later: Elo over the saved snapshots from a round-robin after trainin
 
 ## 6. Risks
 
-- **Cycling / forgetting:** the pool and the scripted slice. Watch `win_rate_vs_prev` and the
+- **Cycling / forgetting:** the pool and the scripted slice. Watch `win_rate_vs_lag` and the
   scripted-red win rate.
 - **Collapse into passivity** (both sides defend, every game a draw): the soccer stages already
   slid toward passive play under a constant lr. Keep `lr_decay = "linear"` and watch
@@ -293,3 +303,51 @@ Optionally, later: Elo over the saved snapshots from a round-robin after trainin
 5. **Runs:** the literature's mix of the two ideas (`shared`, 80/15/5), and idea 1 alone
    (`frozen`, no latest-self games) as the comparison, both from the same warm start
    (`two_v_two`'s final actor).
+
+## 10. First results (seed 0, 2026-12-05)
+
+Both runs start from `two_v_two`'s final actor and critic and train 1M steps (488 iterations),
+2v2 with equal speeds, `lr_decay = "linear"`, the `two_v_two` kickoff mix for training starts plus
+`mirror_share = 0.5`. Eval is every 20 iterations, 50 stochastic games per measure (one standard
+error is about 7 points). One seed only.
+
+| | `two_v_two` (scripted red) | `self_play` (shared, 80/15/5) | `self_play_frozen` (0/95/5) |
+| --- | --- | --- | --- |
+| Eval vs the scripted dribbling red, last-quarter mean W / L / D | 72 / 26 / 2% | 60 / 25 / 15% | 71 / 28 / 1% |
+| Eval vs the stage's starting actor, last-quarter mean W / L | (50 / 50) | 72 / 28% | 69 / 31% |
+| Eval vs the snapshot 50 iterations back, last-quarter mean W / L | | 49 / 51% | 52 / 48% |
+| Training vs pool snapshots, 1st / 2nd half wins | | 52 / 62% | 52 / 58% |
+| Training vs the scripted red, 1st / 2nd half wins | | 64 / 32% | 66 / 69% |
+| Episode length, first / last 20 iterations | 18.6 / 11.4 s | 9.7 / 13.2 s | 8.6 / 9.3 s |
+
+Final actors against each other afterwards (200 stochastic games each, half-mirrored starts, eval
+seed 777; one standard error is about 3.5 points):
+
+| Blue | Red | W / L / D |
+| --- | --- | --- |
+| shared | frozen | 59.5 / 40.5 / 0% |
+| shared | `two_v_two` | 78.0 / 21.5 / 0.5% |
+| frozen | `two_v_two` | 71.5 / 28.0 / 0.5% |
+
+What this says:
+
+- **Self-play works.** Both runs beat the actor they started from, about 70-78% of games by the
+  end. Shared climbed from the start; frozen sat just under 50% for ~550k steps, then caught up.
+- **Shared (the literature's mix) is the strongest.** It beats frozen 59.5% head to head, and
+  `two_v_two` more often than frozen does. Red's rows train 78% of the time
+  (`red_rows_trained`), so it learns from nearly twice the data per step.
+- **No sign of cycling**, and none of steady progress per 50 iterations either: against the
+  snapshot 50 iterations back both sit at about 50%, while the gap to the starting actor grows.
+  The gains are small per step and add up.
+- **The cost is the scripted red.** Shared got worse against the straight dribble: wins 72% ->
+  60%, draws 2% -> 15%, and in its second half it lost more training games to the scripted red
+  than it won (32% wins). Its games also got longer (9.7 -> 13.2 s): against itself it learned
+  a more defensive game, which stalls rather than beats a red that just runs at goal. Frozen,
+  whose opponents are all snapshots of strong attackers that stay fixed, kept its scripted
+  record.
+- **Still the weak spot:** kickoffs with red on the ball and blues upfield. Both runs win only
+  15-35% of those in training.
+
+Next things to try, cheapest first: raise `scripted_share` (0.05 -> 0.15) to keep the anchor in
+the mix; seeds 1-2 before trusting the 59.5% (it is one seed); and an Elo round-robin over the
+saved `iter_*.pt` snapshots (§4.5) for a cleaner progress curve than 50-game evals.

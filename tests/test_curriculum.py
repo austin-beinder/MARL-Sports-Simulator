@@ -38,6 +38,8 @@
 #   - 2026-11-29: A stage's own base config (config key); the soccer_1v1
 #     curriculum starts with keepaway_1v1.toml's go_to_target and free_ball
 #     stages (same configs) instead of init_from.
+#   - 2026-12-05: soccer_1v1.toml's self_play stage and the frozen comparison
+#     curriculum (docs/self_play_plan.md).
 # ==============================================================================
 """Tests for curriculum training (curriculum/runner.py and train()'s hooks).
 
@@ -751,7 +753,7 @@ def test_soccer_curriculum_loads():
     ### AI GENERATED (2026-11-29): stages 1-2 are keepaway_1v1.toml's go_to_target and free_ball
     assert c.init_from is None  # trains from a fresh network, no keep-away run needed first
     assert [s.name for s in c.stages] == ["go_to_target", "free_ball", "dribbling_red",
-                                          "two_v_two"]
+                                          "two_v_two", "self_play"]  # self_play: 2026-12-05
     keepaway = load_curriculum(ROOT / "curriculum" / "keepaway_1v1.toml")
     for seed in (None, 3):
         assert ([config_to_dict(cfg) for cfg in stage_configs(c, seed)[:2]]
@@ -760,7 +762,7 @@ def test_soccer_curriculum_loads():
         assert mine.config == ROOT / "configs" / "keepaway_1v1.toml"
         assert replace(mine, config=None) == theirs  # same gate, levels, overrides
     assert all(cfg.run.env == "pybullet" and cfg.rl.kick_enabled for cfg in stage_configs(c))
-    c.stages = c.stages[2:]  # the soccer stages, as they were before 2026-11-29
+    c.stages = c.stages[2:4]  # the scripted-red soccer stages, as they were before 2026-11-29
     ### END AI GENERATED
     configs = stage_configs(c)
     # survival says nothing in soccer: no gate
@@ -785,6 +787,26 @@ def test_soccer_curriculum_loads():
     assert train_start.soccer_start_mix == 0.8 and train_start.red_ball_share > 0.5
     assert train_start.ball_spot_weights[2] < min(train_start.ball_spot_weights[:2])
     ### END AI GENERATED
+### END AI GENERATED
+
+
+### AI GENERATED (2026-12-05: self-play, docs/self_play_plan.md)
+def test_self_play_stage_and_its_frozen_comparison():
+    c = load_curriculum(ROOT / "curriculum" / "soccer_1v1.toml")
+    frozen = load_curriculum(ROOT / "curriculum" / "soccer_self_play_frozen.toml")
+    shared_cfg, frozen_cfg = stage_configs(c)[-1], stage_configs(frozen)[0]
+    assert frozen.init_from == ROOT / "runs" / "curriculum_soccer_1v1_pybullet_seed0" /         "04_two_v_two" / "checkpoints" / "final.pt"
+    for cfg in (shared_cfg, frozen_cfg):
+        assert cfg.shared.scenario == "soccer" and cfg.shared.soccer.red_policy == "learned"
+        assert (cfg.shared.n_blue, cfg.shared.n_red) == (2, 2) and cfg.rl.kick_enabled
+        assert cfg.shared.start.mirror_share == 0  # eval: the usual starts, scripted red
+    assert shared_cfg.rl.self_play.mode == "shared" and shared_cfg.rl.self_play.latest_share == 0.8
+    assert frozen_cfg.rl.self_play.mode == "frozen" and frozen_cfg.rl.self_play.latest_share == 0
+    # the same stage apart from the opponent scheme
+    assert config_to_dict(replace(frozen_cfg, rl=replace(frozen_cfg.rl,
+                                                         self_play=shared_cfg.rl.self_play)))         == config_to_dict(shared_cfg)
+    assert c.stages[-1].train_start == frozen.stages[0].train_start
+    assert training_start_config(shared_cfg, c.stages[-1]).shared.start.mirror_share == 0.5
 ### END AI GENERATED
 
 

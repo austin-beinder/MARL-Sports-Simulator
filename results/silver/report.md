@@ -1,6 +1,6 @@
 ```
 Regression check: 11 cases x seeds [90, 91] vs results/silver
-Run: 2026-12-05 at commit a0cf2c9 + uncommitted changes
+Run: 2026-12-05 at commit 0fb3171 + uncommitted changes
 Comparison: exact
 This machine's environment differs from the record's; deltas may come from the machine, not the code:
   numpy: 2.5.3 -> 2.5.5

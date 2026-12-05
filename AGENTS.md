@@ -40,6 +40,9 @@ Usage:
   - 2026-11-29: soccer_1v1.toml starts with keep-away's go_to_target and
     free_ball stages instead of init_from; a stage's own base config (config
     key).
+  - 2026-12-05: The Self-play section (docs/self_play_plan.md): learned red,
+    the mirror, the opponent pool, shared training, soccer_1v1.toml's
+    self_play stage and its frozen comparison; layout and commands.
 -->
 
 # AGENTS.md
@@ -65,9 +68,9 @@ built in the PyBullet env only (`rl.kick_enabled = true`, which needs
 | `marl/rl/` | PPO: networks, rollout, buffer, GAE, rewards, observations, training loop, evaluation, checkpoints, CSV logging |
 | `marl/` (top level) | `baselines.py` (random/still/flee/oracle), `calibrate.py`, `watch.py` |
 | `marl/reporting/` | `results.py` (reads runs), `plots.py` (figures), `manifest.py` + `record.py` (results records), `regression.py` (the silver regression harness) |
-| `curriculum/` | Curriculum training: `runner.py` (everything) and curriculum TOMLs such as `keepaway_1v1.toml`, `soccer_1v1.toml` |
+| `curriculum/` | Curriculum training: `runner.py` (everything) and curriculum TOMLs such as `keepaway_1v1.toml`, `soccer_1v1.toml`, `soccer_self_play_frozen.toml` |
 | `scripts/` | Thin CLI wrappers: `train.py`, `evaluate.py`, `watch.py`, `calibrate.py`, `plot.py`, `freeze.py` (freeze a results record), `regress.py` (regression check), `plot_episode_length.py`, `plot_team_size.py` (ad-hoc team-size figures for a record; see `scripts/README.md`), `queue_runs.py` (a restartable queue of `train.py` jobs, a few at a time) |
-| `configs/` | Experiment configs: `keepaway_1v1.toml` (+ `_pbrs`), `goto_target.toml`, `soccer_1v0.toml`, `soccer_1v1.toml`, `claim_ball.toml`, `pass_practice_moving.toml` |
+| `configs/` | Experiment configs: `keepaway_1v1.toml` (+ `_pbrs`), `goto_target.toml`, `soccer_1v0.toml`, `soccer_1v1.toml`, `soccer_2v2_self_play.toml`, `claim_ball.toml`, `pass_practice_moving.toml` |
 | `results/` | Frozen, committed results records: the for-score PyBullet results, one `golden_<set>/` per experiment set (`golden_1v1_initial/` = golden v2, keep-away 1v1 survival vs PBRS; `golden_teams_and_goto_ball_warm_starts/`, keep-away 1v1-3v3 with kicking, from scratch vs a goto_target warm start, plus `figures_adhoc/`); `archive/golden_v1/` (the midterm mock results, legacy); `tests/test_golden.py` guards every `golden*/` folder in both places. And `silver/` (the regression record) |
 | `docs/ICD.md` | Env ↔ RL interface control document (DRAFT v0.2) |
 | `docs/*_plan.md` | Design plans, one per PR (e.g. `goal_plan.md`, `soccer_env_plan.md`) |
@@ -179,6 +182,45 @@ configs/*.toml -> marl.common.config.Config
   (`kickoff_blue`, `kickoff_red`, `kickoff_red_upfield`), and soccer runs log `win_rate_<start>` /
   `loss_rate_<start>` / `n_<start>` per start type (`normal` = the usual starts) in the CSVs; the
   soccer figure's fifth panel plots them.
+
+## Self-play
+
+Plan and literature: `docs/self_play_plan.md`. Soccer only, PyBullet only, `n_blue = n_red`.
+
+- Env side: `[shared.soccer] red_policy = "learned"` makes the reds learners: `actions` must also
+  have `"red"` (ICD §6, blue's format without `call`, world frame), and learned reds move and
+  kick under blue's speed rules (`red_max_speed` / `red_carry_speed_factor` then apply only to a
+  scripted red). A red's kick is a `("red", j)` kick event; `kick_applied` stays blue's. Reset's
+  `"red_policy"` option sets one episode's red (a scripted game in a self-play run).
+  `[shared.start] mirror_share` rotates that share of spawns 180° with the teams swapped (a red
+  may start holding the ball; `info["mirrored"]`).
+- The mirror (`marl/rl/self_play.py`): `mirror_state` / `mirror_info` rotate `s` and `info` 180°
+  and swap the teams, so red sees itself as blue attacking east and the unchanged `Featurizer`
+  and `RewardModule` give red's observations, critic input and reward; `red_actions` rotates the
+  actor's output back. Red's view has no passer and no calls, so self-play rejects
+  `rl.passer_obs` and `rl.call_enabled`.
+- `[rl.self_play]` (`mode = "off"` by default; a learned red and a mode other than off go
+  together): every episode draws its red from an `OpponentPool`: the current actor
+  (`latest_share`, 0.8), the scripted red (`scripted_share`, 0.05, `scripted_policy`) or a frozen
+  snapshot uniformly from the newest `pool_recent` (0.5) of the pool (a snapshot every
+  `snapshot_every` = 10 iterations, the newest `pool_size` = 50 kept, plus the stage's starting
+  actor). The draw has its own seed stream (`SeedSequence.spawn(3)`; the first two streams are
+  unchanged). `mode = "frozen"`: only blue's rows train. `mode = "shared"`: the buffer also holds
+  red's rows (after blue's; `RolloutBuffer(n_blue=...)`), with red's own reward, and they train
+  while red is the latest actor; rows a snapshot or the scripted red played are masked out
+  (`buffer.valid`; minibatches split only the valid rows, so runs without them shuffle as
+  before). `red_rows_trained` in `train.csv` is their share.
+- Metrics: training win rate against yourself means little (about 50%). `train.csv` has
+  `ep_n_vs_<kind>` / `ep_win_rate_vs_<kind>` / `ep_loss_rate_vs_<kind>` per opponent kind
+  (`latest`, `pool`, `scripted`). `eval.csv` still plays the scripted red (comparable with the
+  scripted stages), plus head-to-head `win_rate_vs_start` / `_vs_lag` (and loss, draw) against
+  the starting actor and the snapshot `eval_lag` (50) iterations back (`lag_iteration`), on
+  half-mirrored starts.
+- `curriculum/soccer_1v1.toml` stage 5, `self_play`: 2v2, `mode = "shared"` with the defaults,
+  1M steps, `lr_decay = "linear"`, `eval_every = 20`, `train_start` = two_v_two's kickoff layouts
+  plus `mirror_share = 0.5`. `curriculum/soccer_self_play_frozen.toml` is the comparison
+  (`mode = "frozen"`, `latest_share = 0`) from the same warm start (`init_from`, that
+  curriculum's `two_v_two` final.pt). `configs/soccer_2v2_self_play.toml` is the regression case.
 
 ## Hard constraints
 
@@ -422,7 +464,9 @@ python scripts/train.py --config configs/soccer_1v0.toml --seed 0  # soccer, emp
 python curriculum/runner.py curriculum/keepaway_1v1.toml --seed 0  # PyBullet only (it kicks)
 python curriculum/runner.py curriculum/passing_3v1.toml --seed 0   # the passing drill, then 3v1
 python curriculum/runner.py curriculum/passing_3v1.toml --seed 0 --start-at 3 --overwrite  # keep stages 1-2
-python curriculum/runner.py curriculum/soccer_1v1.toml --seed 0    # go_to_target, free_ball, then soccer 1v1 and 2v2
+python curriculum/runner.py curriculum/soccer_1v1.toml --seed 0    # go_to_target, free_ball, then soccer 1v1, 2v2, self-play
+python curriculum/runner.py curriculum/soccer_1v1.toml --seed 0 --start-at self_play  # self-play from two_v_two
+python curriculum/runner.py curriculum/soccer_self_play_frozen.toml --seed 0  # frozen-opponent comparison
 python scripts/evaluate.py runs/keepaway_1v1_pybullet_seed0
 python scripts/watch.py runs/keepaway_1v1_pybullet_seed0           # newest checkpoint in the GUI
 python scripts/watch.py --baseline flee
