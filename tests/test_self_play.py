@@ -6,9 +6,11 @@
 # Usage:
 #   - 2026-12-05: Generated this entire file: tests for soccer self-play
 #     (docs/self_play_plan.md): the env side (a learned red through the ICD,
-#     the red_policy reset option, mirrored spawns, config checks).
+#     the red_policy reset option, mirrored spawns, config checks) and the
+#     mirror (red's view of s, info and its actions).
 # ==============================================================================
-"""Soccer self-play (docs/self_play_plan.md): a learned red through the ICD, mirrored spawns."""
+"""Soccer self-play (docs/self_play_plan.md): a learned red through the ICD, mirrored spawns,
+the mirror (red's view)."""
 
 import numpy as np
 import pytest
@@ -18,7 +20,10 @@ from marl.common.spawn import (START_FREE_BALL, START_KICKOFF_BLUE, START_KICKOF
                                START_KICKOFF_RED_UPFIELD, START_POSSESSION, Spawn, mirror_spawn,
                                sample_spawn)
 from marl.envs import make_env
-from marl.rl.reward import PassMemory
+from marl.rl.obs import OWN_POSSESSION
+from marl.rl.reward import PassMemory, RewardModule
+from marl.rl.rollout import Featurizer
+from marl.rl.self_play import mirror_info, mirror_state, red_actions
 
 
 def soccer(shared=None, rl=None, run=None):
@@ -171,3 +176,101 @@ def test_env_places_a_mirrored_possession_start_with_red_on_the_ball():
     finally:
         env.close()
 
+
+# --- The mirror (marl/rl/self_play.py, plan §3) -------------------------------------------------
+def _scene():
+    """A 2v2 state (ICD §5) with no symmetry: red 1 holds the ball near blue's goal."""
+    return {"step": 7,
+            "blue": [{"id": 0, "pos": [-5.0, 1.0], "vel": [0.5, -0.2], "has_possession": False,
+                      "calling": False},
+                     {"id": 1, "pos": [2.0, -3.0], "vel": [-1.0, 0.0], "has_possession": False,
+                      "calling": False}],
+            "red": [{"id": 0, "pos": [4.0, 2.5], "vel": [0.0, 1.0], "has_possession": False},
+                    {"id": 1, "pos": [-6.0, 0.5], "vel": [-1.5, 0.1], "has_possession": True}],
+            "ball": {"pos": [-6.3, 0.5], "vel": [-1.5, 0.1], "passer": None}}
+
+
+def test_mirror_state_is_its_own_inverse():
+    s = _scene()
+    back = mirror_state(mirror_state(s))
+    for team in ("blue", "red"):
+        for a, b in zip(s[team], back[team]):
+            assert (a["id"], a["pos"], a["vel"], a["has_possession"]) == (
+                b["id"], b["pos"], b["vel"], b["has_possession"])
+    assert back["ball"]["pos"] == s["ball"]["pos"] and back["ball"]["vel"] == s["ball"]["vel"]
+
+
+def test_reds_view_puts_red_on_blues_side_attacking_east():
+    cfg = soccer(shared={"n_blue": 2, "n_red": 2})
+    featurize = Featurizer(cfg)
+    view = mirror_state(_scene())
+    assert view["blue"][1]["pos"] == [6.0, -0.5] and view["blue"][1]["has_possession"]
+    obs, _ = featurize(view)
+    half = np.array(cfg.shared.field_size) / 2
+    # red 1, about to score in blue's (west) goal, sees itself near the goal it attacks (east)
+    np.testing.assert_allclose(obs[1, :2], [6.0 / 8.0, -0.5 / 5.0], rtol=1e-6)
+    assert obs[1, OWN_POSSESSION] == 1.0
+    attacking = obs[1, -4:-2] * half
+    np.testing.assert_allclose(attacking, [8.0 - 6.0, 0.5], rtol=1e-5)
+
+
+def test_a_point_symmetric_scene_looks_the_same_to_both_teams():
+    s = {"step": 0,
+         "blue": [{"id": 0, "pos": [-3.0, 1.0], "vel": [1.0, 0.0], "has_possession": False},
+                  {"id": 1, "pos": [-1.0, -2.0], "vel": [0.0, 0.5], "has_possession": False}],
+         "red": [{"id": 0, "pos": [3.0, -1.0], "vel": [-1.0, 0.0], "has_possession": False},
+                 {"id": 1, "pos": [1.0, 2.0], "vel": [0.0, -0.5], "has_possession": False}],
+         "ball": {"pos": [0.0, 0.0], "vel": [0.0, 0.0]}}
+    featurize = Featurizer(soccer(shared={"n_blue": 2, "n_red": 2}))
+    blue_obs, blue_cin = featurize(s)
+    red_obs, red_cin = featurize(mirror_state(s))
+    np.testing.assert_allclose(blue_obs, red_obs, atol=1e-7)
+    np.testing.assert_allclose(blue_cin, red_cin, atol=1e-7)
+
+
+def test_mirror_info_swaps_every_event():
+    info = {"events": [{"type": "kick", "agent": ("red", 1)},
+                       {"type": "possession_change", "from": ("red", 1), "to": None},
+                       {"type": "possession_change", "from": None, "to": ("blue", 0)},
+                       {"type": "goal", "team": "blue", "scorer": ("blue", 0), "own_goal": False,
+                        "carried": True}],
+            "kick_applied": [False, False]}
+    view = mirror_info(info, n_red=2)
+    assert view["events"] == [{"type": "kick", "agent": ("blue", 1)},
+                              {"type": "possession_change", "from": ("blue", 1), "to": None},
+                              {"type": "possession_change", "from": None, "to": ("red", 0)},
+                              {"type": "goal", "team": "red", "scorer": ("red", 0),
+                               "own_goal": False, "carried": True}]
+    assert view["kick_applied"] == [False, True]
+    assert mirror_info(view, n_red=2)["events"] == info["events"]
+
+
+def test_red_actions_rotate_back_to_the_world():
+    view = {"blue": [{"move": [1.0, -0.5], "kick_trigger": 1, "kick_vec": [0.25, 0.0], "call": 1}]}
+    assert red_actions(view) == [{"move": [-1.0, 0.5], "kick_trigger": 1,
+                                  "kick_vec": [-0.25, -0.0]}]
+
+
+def test_red_reward_is_blues_mirror():
+    cfg = soccer(shared={"n_blue": 2, "n_red": 2},
+                 rl={"reward": {"base": "goal", "shaping": [
+                     {"name": "pbrs_ball_to_goal", "enabled": True, "coef": 1.0}]}})
+    rewards = RewardModule(cfg)
+    s = _scene()
+    s_next = mirror_state(mirror_state(s))
+    s_next["ball"]["pos"] = [-8.3, 0.5]  # red 1 carries the ball into blue's goal
+    s_next["ball"]["passer"] = None
+    info = {"events": [{"type": "goal", "team": "red", "scorer": ("red", 1), "own_goal": False,
+                        "carried": True}], "kick_applied": [False, False]}
+    acts = {"blue": team_actions(2)}
+    blue = rewards.parts(s, acts, s_next, True, False, info, rewards.new_episode())
+    red = rewards.parts(mirror_state(s), acts, mirror_state(s_next), True, False,
+                        mirror_info(info, 2), rewards.new_episode())
+    assert blue.base == pytest.approx(-red.base) and red.base > 0
+    # pbrs_ball_to_goal mid-game: the ball rolls 1 m west, toward red's target, away from blue's
+    s_next["ball"]["pos"] = [-7.3, 0.5]
+    no_event = {"events": [], "kick_applied": [False, False]}
+    blue = rewards.parts(s, acts, s_next, False, False, no_event, rewards.new_episode())
+    red = rewards.parts(mirror_state(s), acts, mirror_state(s_next), False, False,
+                        mirror_info(no_event, 2), rewards.new_episode())
+    assert red.shaping > 0 > blue.shaping
