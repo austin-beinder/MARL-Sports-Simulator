@@ -54,6 +54,10 @@ Usage:
     by Austin Beinder.
   2026-11-28: Usage entries put in date order (an 11-24 entry sat among
     the 11-11 ones).
+  2026-12-05: §6, §9, §10: soccer self-play (docs/self_play_plan.md): the
+    optional actions["red"] for soccer.red_policy = "learned", red kick events,
+    the red_policy and mirror_share reset options, and info["mirrored"].
+    Decisions by Austin Beinder.
 -->
 
 # Gym ↔ RL Layer Interface Control Document (ICD)
@@ -214,7 +218,12 @@ actions = {
 - **Call (added 2026-11-13):** a "got it" signal with no physical effect. The env only echoes it: each
   blue's `calling` in the returned `s` (§5) is its `call` from this step (False without the key).
   Both envs do this. The RL side sends it only with `rl.call_enabled`.
-- Red agents aren't in `actions`; red is scripted inside the env.
+- Red agents aren't in `actions`; red is scripted inside the env. **Except (2026-12-05, soccer
+  self-play):** with `soccer.red_policy = "learned"` (or reset's `"red_policy": "learned"`, §9),
+  `actions` must also have `"red"`: a list of `M` entries in the same format as blue's, without
+  `call`. The reds then move and kick exactly like blues (blue's `max_speed`, `carry_speed_factor`
+  and `free_speed_factor`, not `red_max_speed`), all in **world coordinates**: making red's view
+  "attack east" is the RL side's job. With a scripted red, a `"red"` key is an error.
 - Malformed actions (wrong length, NaN, out of range, wrong type) should **raise an error**, not be
   silently fixed. (The RL side guarantees valid ranges and types; an error means a bug.)
 
@@ -272,7 +281,7 @@ RL side.
 info = {
     "events": [                  # what happened during this step, in order
         {"type": "possession_change", "from": ("blue", 0) or None, "to": ("red", 0) or None},
-        {"type": "kick", "agent": ("blue", 0)},
+        {"type": "kick", "agent": ("blue", 0)},  # ("red", j) for a learned red (2026-12-05)
         {"type": "goal", "team": "blue", "scorer": ("blue", 0) or ("red", 0) or None,
          "own_goal": False, "carried": True},  # soccer only, last (2026-11-23)
         ...
@@ -280,6 +289,9 @@ info = {
     "kick_applied": [bool, ...], # per blue agent: did a kick actually happen this step
 }
 ```
+
+A learned red's kicks (2026-12-05) appear only as `kick` events with `"agent": ("red", j)`;
+`kick_applied` stays blue's.
 
 At `reset`, `events` is empty and `kick_applied` is all False. The episode length (the evaluation
 metric) is `s["step"]` at episode end, in control steps. A soccer reset that drew a kickoff layout
@@ -311,6 +323,12 @@ options = {
     "opponent_ball_dist": float, # every opponent starts at least this far from the ball
     "upfield_share": float,      # red on the ball: how often 1 to n_blue blues start past the ball,
                                  # each able to reach its goal mouth 0.5 s before red could carry it in
+    # soccer self-play (2026-12-05)
+    "mirror_share": float,       # soccer, n_blue = n_red: share of resets whose spawn is rotated 180
+                                 # deg with the teams swapped (a red may start holding the ball);
+                                 # reset's info then has "mirrored": True. 0 = the usual starts
+    "red_policy": str,           # soccer only, not a [shared.start] key: red's policy for this
+                                 # episode ("chase", "dribble" or "learned"); default soccer.red_policy
 }
 ```
 
@@ -387,7 +405,7 @@ teammate's call. Both sides validate the config **at load**.
 | `possession_radius`                 | [OPEN]        | §8                                                       |
 | start-distribution options          | see §9        |                                                          |
 | `soccer.goal_width`, `soccer.goal_depth` | 2.0, 0.5 m | soccer only (2026-11-23): each goal's mouth, post to post, and how far its pocket goes back |
-| `soccer.red_policy`                 | `chase`       | soccer only (2026-11-23): red's fixed policy, `chase` (every red chases the ball) or `dribble` (a red with the ball carries it into blue's goal, the others chase it) |
+| `soccer.red_policy`                 | `chase`       | soccer only (2026-11-23): red's fixed policy, `chase` (every red chases the ball) or `dribble` (a red with the ball carries it into blue's goal, the others chase it); 2026-12-05: or `learned` (self-play: `actions["red"]`, §6) |
 
 **Calibration:** before training, the RL side tunes `red_max_speed` (and `carry_speed_factor` if needed) so
 that a scripted "flee" policy survives roughly 30–70% of `max_episode_steps`. If red is always faster

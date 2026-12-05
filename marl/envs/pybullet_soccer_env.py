@@ -11,6 +11,9 @@
 #     (docs/red_dribble_plan.md). (Austin Beinder)
 #   - 2026-11-24: Passes shared.soccer.red_carry_speed_factor to the game.
 #     (Austin Beinder)
+#   - 2026-12-05: red_policy "learned" (self-play, docs/self_play_plan.md §4.1):
+#     actions["red"] drive red, and reset's "red_policy" option sets one
+#     episode's red policy. (Austin Beinder)
 # ==============================================================================
 ### AI GENERATED
 """ICD adapter around the PyBullet soccer game (``pybulletGame.SoccerEnv``).
@@ -33,6 +36,11 @@ possession events, ``s["ball"]["passer"]``, the calls and the test hook. Soccer 
 Red's fixed policy is the game's, chosen by ``shared.soccer.red_policy``: ``"chase"`` (every red
 chases the ball) or ``"dribble"`` (a red with the ball carries it into blue's goal). The RL side computes the reward from
 the goal event (``rl.reward.base = "goal"``).
+
+``"learned"`` (2026-12-05, self-play): ``step`` needs ``actions["red"]`` too, one ICD §6 entry per
+red (no ``call``), and the reds move and kick under blue's rules; a red's kick is a
+``{"type": "kick", "agent": ("red", j)}`` event. ``reset``'s ``"red_policy"`` option sets one
+episode's policy (e.g. ``"dribble"`` for a scripted-opponent game in a self-play run).
 """
 
 from __future__ import annotations
@@ -43,11 +51,35 @@ from marl.common.config import SharedConfig
 from marl.envs.pybullet_env import PyBulletEnv
 from pybulletGame import SoccerConfig, SoccerEnv, Team
 
+RED_POLICIES = ("chase", "dribble", "learned")  # 2026-12-05: reset's "red_policy" option
+
 
 class PyBulletSoccerEnv(PyBulletEnv):
     """ICD-conformant wrapper around ``SoccerEnv``."""
 
     SCENARIOS = ("soccer",)
+
+    def __init__(self, cfg: SharedConfig, render_mode: str | None = None,
+                 print_collisions: bool = False):
+        self._red_policy = cfg.soccer.red_policy  # 2026-12-05: this episode's (reset's option)
+        super().__init__(cfg, render_mode, print_collisions)
+
+    def reset(self, seed: int, options: dict[str, Any] | None = None) -> tuple[dict, dict]:
+        """As ``PyBulletEnv.reset``, plus one soccer option (2026-12-05): ``"red_policy"``, red's
+        policy for this episode instead of ``shared.soccer.red_policy``."""
+        options = dict(options or {})
+        policy = options.pop("red_policy", self.cfg.soccer.red_policy)
+        if policy not in RED_POLICIES:
+            raise ValueError(f"red_policy must be one of {RED_POLICIES}, got {policy!r}")
+        self._red_policy = policy
+        return super().reset(seed, options)
+
+    @property
+    def _red_learned(self) -> bool:
+        return self._red_policy == "learned"
+
+    def _game_options(self) -> dict:
+        return {"red_policy": self._red_policy}
 
     @staticmethod
     def _make_game(cfg: SharedConfig, render_mode: str | None) -> Any:

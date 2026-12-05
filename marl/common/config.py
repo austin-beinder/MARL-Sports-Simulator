@@ -52,6 +52,8 @@
 #     oldest first; folded the function-level citations into this header; no
 #     behaviour change.
 #   - 2026-11-28: Usage entries put in date order; no behaviour change.
+#   - 2026-12-05: Self-play (docs/self_play_plan.md): red_policy "learned" and
+#     shared.start.mirror_share. (Austin Beinder)
 # ==============================================================================
 """Configuration schema, TOML loading and validation.
 
@@ -93,7 +95,8 @@ OPTIONS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "obs_mode": (frozenset({"full"}), frozenset({"radius"})),
     "env": (frozenset({"mock", "pybullet"}), frozenset()),  # AI GENERATED
     "new_player_init": (frozenset({"zero", "random"}), frozenset()),  # AI GENERATED (2026-11-12)
-    "red_policy": (frozenset({"chase", "dribble"}), frozenset()),  # AI GENERATED (2026-11-23: soccer)
+    # AI GENERATED (2026-11-23: soccer; "learned" 2026-12-05: self-play)
+    "red_policy": (frozenset({"chase", "dribble", "learned"}), frozenset()),
     "lr_decay": (frozenset({"none", "linear"}), frozenset()),  # AI GENERATED (2026-11-24)
 }
 
@@ -174,6 +177,10 @@ class StartConfig:
     # still able to get back to its goal mouth before red could carry the ball in
     upfield_share: float = 0.5
     ### END AI GENERATED
+    # AI GENERATED (2026-12-05, soccer self-play, n_blue = n_red): the share of resets whose spawn
+    # is rotated 180 deg with the teams swapped, so every start is as likely from either side.
+    # 0 = the usual starts, drawn exactly as before the option existed.
+    mirror_share: float = 0.0
 
     def to_reset_options(self) -> dict[str, Any]:
         return dataclasses.asdict(self)
@@ -191,6 +198,9 @@ class SoccerShared:
     goal_depth: float = 0.5  # m, how far the pocket goes back behind the goal line
     # Red's fixed policy (pybulletGame.SoccerConfig.red_policy, docs/red_dribble_plan.md): "chase"
     # the ball, or "dribble": a red with the ball carries it into blue's goal, the others chase it.
+    # 2026-12-05: or "learned" (self-play, docs/self_play_plan.md): red is driven by the RL side
+    # (actions["red"], ICD §6) and moves under blue's speed rules; red_max_speed and
+    # red_carry_speed_factor then apply only to episodes that hand red back to "dribble".
     red_policy: str = "chase"
     # 2026-11-24: a red carrying the ball moves at red_max_speed x this (1.0: no slower than
     # without it). 0.75 with red_max_speed 2.0 is blue's own 1.5 m/s carry, so blue can catch it.
@@ -549,6 +559,13 @@ def _validate_shared(s: SharedConfig) -> None:
     _require(st.opponent_ball_dist > st.near_ball_dist,
              "shared.start.opponent_ball_dist must be > near_ball_dist")
     _require(0.0 <= st.upfield_share <= 1.0, "shared.start.upfield_share must be in [0, 1]")
+    ### END AI GENERATED
+    ### AI GENERATED (2026-12-05: self-play)
+    _require(0.0 <= st.mirror_share <= 1.0, "shared.start.mirror_share must be in [0, 1]")
+    _require(st.mirror_share == 0 or (s.scenario == "soccer" and s.n_blue == s.n_red),
+             "shared.start.mirror_share needs the soccer scenario and n_blue = n_red")
+    _require(s.soccer.red_policy != "learned" or s.scenario == "soccer",
+             "shared.soccer.red_policy = 'learned' needs the soccer scenario")
     ### END AI GENERATED
 
 

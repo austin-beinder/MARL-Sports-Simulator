@@ -14,6 +14,8 @@
 #     ball keeps full speed). (Austin Beinder)
 #   - 2026-11-28: Moved this AI citation out of the module docstring into a # block,
 #     the team format; no behaviour change. (JC Stinson III)
+#   - 2026-12-05: Tests for red_policy = "learned" (red's commands and kicks, blue's speed rules,
+#     the checks on red's actions, reset's red_policy option). (Austin Beinder)
 # ==============================================================================
 """Tests for soccer_env.py (goals end the game, red possession doesn't, the chasing
 and the dribbling red, red_carry_speed_multiplier, time-outs, team sizes, separate
@@ -323,6 +325,90 @@ class TestDribblingRed(SoccerEnvTestCase):
             self.assertAlmostEqual(float(np.linalg.norm(env.reds[0].velocity[:2])), 2.0, delta=0.05)
         finally:
             env.close()
+
+
+class TestLearnedRed(SoccerEnvTestCase):
+    """2026-12-05: red_policy = "learned" (self-play): red's commands and kicks come from step()."""
+
+    config = dataclasses.replace(CONFIG, red_policy="learned", red_max_speed=1.0,
+                                 possession_speed_multiplier=0.75)
+
+    def test_red_follows_its_command_at_blues_speed(self):
+        self.env.reset(seed=0, options={"blue_position": FAR_BLUE, "red_position": (0.0, 0.0),
+                                        "ball_position": (6.0, 4.0)})
+        for _ in range(10):
+            self.env.step((0.0, 0.0), red_action=[(0.0, 5.0)])  # capped at blue_max_speed (2.0)
+        velocity = self.env.reds[0].velocity[:2]
+        self.assertAlmostEqual(float(velocity[1]), 2.0, delta=0.05)  # not red_max_speed (1.0)
+        self.assertAlmostEqual(float(velocity[0]), 0.0, delta=0.05)
+
+    def test_red_carrier_slows_like_blue(self):
+        self.env.reset(seed=0, options={"blue_position": FAR_BLUE, "red_position": (0.0, 0.0),
+                                        "red_ball_holder": 0})
+        for _ in range(10):
+            self.env.step((0.0, 0.0), red_action=[(0.0, 2.0)])
+        self.assertIs(self.env.ball.possession_player, self.env.reds[0])
+        self.assertAlmostEqual(float(np.linalg.norm(self.env.reds[0].velocity[:2])), 1.5,
+                               delta=0.05)
+
+    def test_red_kicks_only_while_holding_the_ball(self):
+        self.env.reset(seed=0, options={"blue_position": FAR_BLUE, "red_position": (0.0, 0.0),
+                                        "ball_position": (4.0, 0.0)})
+        _, _, _, _, info = self.env.step((0.0, 0.0), red_action=[(0.0, 0.0)],
+                                         red_kicks=[(-6.0, 0.0)])
+        self.assertEqual(info["red_kicks"], [False])  # loose ball: no kick
+        self.env.reset(seed=0, options={"blue_position": FAR_BLUE, "red_position": (0.0, 0.0),
+                                        "red_ball_holder": 0})
+        _, _, _, _, info = self.env.step((0.0, 0.0), red_action=[(0.0, 0.0)],
+                                         red_kicks=[(-6.0, 0.0)])
+        self.assertEqual(info["red_kicks"], [True])
+        self.assertEqual(info["kicks"], [False])
+        self.assertIsNone(self.env.ball.possession_player)
+        self.assertLess(float(self.env.ball.velocity[0]), -1.0)  # toward blue's goal
+
+    def test_red_can_shoot_into_blues_goal(self):
+        self.env.reset(seed=0, options={"blue_position": FAR_BLUE, "red_position": (-5.5, 0.0),
+                                        "red_ball_holder": 0})
+        kicks = [(-6.0, 0.0)]
+        for _ in range(100):
+            _, reward, terminated, _, info = self.env.step((0.0, 0.0), red_action=[(0.0, 0.0)],
+                                                           red_kicks=kicks)
+            kicks = None
+            if terminated:
+                break
+        self.assertTrue(terminated)
+        self.assertEqual(reward, -1.0)
+        self.assertEqual(info["winner"], Team.RED)
+
+    def test_red_actions_are_checked(self):
+        self.env.reset(seed=0)
+        with self.assertRaises(ValueError):
+            self.env.step((0.0, 0.0))  # a learned red needs its actions
+        with self.assertRaises(ValueError):
+            self.env.step((0.0, 0.0), red_action=[(0.0, 0.0), (0.0, 0.0)])  # one red
+        with self.assertRaises(ValueError):
+            self.env.step((0.0, 0.0), red_action=[(0.0, 0.0)], red_kicks=[None, None])
+
+    def test_a_scripted_red_takes_no_actions(self):
+        env = SoccerEnv(CONFIG)
+        try:
+            env.reset(seed=0)
+            with self.assertRaises(ValueError):
+                env.step((0.0, 0.0), red_action=[(0.0, 0.0)])
+        finally:
+            env.close()
+
+    def test_reset_option_sets_one_games_red_policy(self):
+        self.env.reset(seed=0, options={"blue_position": FAR_BLUE, "red_position": (2.0, 0.0),
+                                        "red_ball_holder": 0, "red_policy": "dribble"})
+        self.assertEqual(self.env.red_mode, "dribble")
+        for _ in range(5):
+            self.env.step((0.0, 0.0))  # no red actions: the dribble rule moves red
+        self.assertLess(float(self.env.reds[0].velocity[0]), -0.5)  # toward blue's goal
+        self.env.reset(seed=0)
+        self.assertEqual(self.env.red_mode, "learned")  # back to the config's
+        with self.assertRaises(ValueError):
+            self.env.reset(seed=0, options={"red_policy": "shoot"})
 
 
 class TestKeepAwayKicksUnchanged(unittest.TestCase):

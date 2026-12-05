@@ -57,6 +57,8 @@
 #     pbrs_ball_acquisition and pbrs_ball_to_goal terms are now
 #     pbrs(ball_potential) and pbrs(goal_potential), and ball_potential reads
 #     soccer from the config; no behaviour change.
+#   - 2026-12-05: PassMemory ignores a red's kick (soccer self-play: a learned
+#     red kicks too): it is no blue's kick in play and no pass. (Austin Beinder)
 # ==============================================================================
 """RL-side reward module (design #14, #15). The env never computes rewards.
 
@@ -383,8 +385,13 @@ class PassMemory:
                 else:
                     self.goals_against += 1
             ### END AI GENERATED
+            ### AI GENERATED (2026-12-05: a learned red kicks too; its kick is no blue's pass)
+            if event["type"] == "kick" and event["agent"][0] != "blue":
+                self.kicker = None
+                continue
+            ### END AI GENERATED
             if event["type"] == "kick":
-                self.kicker = in_play = event["agent"][1]  # blue kicks are the only kicks (ICD §6)
+                self.kicker = in_play = event["agent"][1]  # a blue's kick
                 self.kicks += 1  # AI GENERATED (2026-11-11)
                 self.closest = math.inf  # a new kick: measure its path from scratch
                 # AI GENERATED (2026-11-10)
