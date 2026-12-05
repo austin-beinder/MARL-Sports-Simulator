@@ -56,7 +56,9 @@
 #     opponent pool (seeded with the starting actor, a snapshot every
 #     snapshot_every iterations), train.csv columns per opponent kind, and
 #     eval.csv head-to-head columns against the starting actor and a lagged
-#     snapshot. (Austin Beinder)
+#     snapshot. Shared self-play: the advantage and critic diagnostics count
+#     the rows that train, and red_rows_trained logs their share of red's
+#     rows. (Austin Beinder)
 # ==============================================================================
 """Training loop (walk-through steps 0-6) and its command-line entry point.
 
@@ -95,6 +97,7 @@ import torch
 from marl.common.config import Config, config_to_dict, load_config, with_overrides
 from marl.envs import make_env  # AI GENERATED
 # AI GENERATED (load_checkpoint, warm_start)
+from marl.rl.buffer import valid_rows  # AI GENERATED (2026-12-05)
 from marl.rl.checkpoint import load_checkpoint, save_checkpoint, warm_start
 from marl.rl.eval_worker import make_evaluator  # AI GENERATED
 from marl.rl.evaluate import summarize
@@ -278,6 +281,12 @@ def train(
                 if reward_fn.call_coef > 0:
                     buf.compute_call_advantages()  # AI GENERATED
                 reward_mean = float(buf.rewards.mean())
+                ### AI GENERATED (2026-12-05: shared self-play: only the rows that train)
+                advantages, values, returns = buf.advantages, buf.values, buf.returns
+                if buf.n_blue < buf.n_agents:
+                    advantages, values, returns = (valid_rows(buf, x)
+                                                   for x in (advantages, values, returns))
+                ### END AI GENERATED
                 pre = {
                     "reward_mean": reward_mean,
                     "reward_mean_unscaled": reward_mean / reward_fn.scale,
@@ -286,9 +295,11 @@ def train(
                     "reward_shaping_mean_unscaled": stats.mean_shaping,
                     "commanded_speed": stats.mean_commanded_speed,
                     "kicks_per_step": stats.kicks_per_step,  # AI GENERATED (0 without kick heads)
-                    "adv_std_raw": float(buf.advantages.std()),  # before per-minibatch normalization (#23)
-                    "explained_variance": explained_variance(buf.values, buf.returns),
+                    "adv_std_raw": float(advantages.std()),  # before per-minibatch normalization (#23)
+                    "explained_variance": explained_variance(values, returns),
                 }
+                if buf.n_blue < buf.n_agents:  # AI GENERATED (2026-12-05)
+                    pre["red_rows_trained"] = float(buf.valid[:, buf.n_blue:].mean())
                 ### AI GENERATED (2026-11-24: rl.ppo.lr_decay; the column only when it decays)
                 if cfg.rl.ppo.lr_decay == "linear":
                     lr = cfg.rl.ppo.lr * (1.0 - (it - 1) / n_iters)  # lr at it 1, lr / n_iters last

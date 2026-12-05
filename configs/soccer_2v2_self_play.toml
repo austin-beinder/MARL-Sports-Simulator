@@ -1,0 +1,59 @@
+# ==============================================================================
+# AI CITATION
+# Tool:    Claude Code (Claude Opus 5.5)
+# Date:    2026-12-05
+# Author:  Austin Beinder
+# Usage:
+#   - 2026-12-05: Created this file: the regression suite's self-play case,
+#     copied from the self_play stage of curriculum/soccer_1v1.toml
+#     (docs/self_play_plan.md), with the opponent mix and snapshots made
+#     frequent enough for the suite's 3 iterations to meet every kind.
+# ==============================================================================
+# Soccer 2v2 self-play: red is the blue actor seen through the mirror (marl/rl/self_play.py).
+# shared mode: when red is the current actor its experience trains the same network. Like the
+# self_play stage, but every opponent kind turns up within a few iterations (half latest, a fifth
+# scripted, the rest pool snapshots taken every iteration), and the mirrored and kickoff starts
+# apply to every reset (the curriculum's [stage.train_start] is runner-only). PyBullet only.
+# Omitted keys take the defaults in marl/common/config.py.
+
+[shared]
+scenario = "soccer"
+n_blue = 2
+n_red = 2
+red_max_speed = 2.0  # the scripted red's speeds (scripted episodes and eval.csv), as in two_v_two
+max_episode_steps = 600  # 30 s at 20 decisions a second
+
+[shared.soccer]
+red_policy = "learned"  # a learned red moves under blue's speed rules
+red_carry_speed_factor = 0.75
+
+[shared.start]
+mirror_share = 0.5  # half the starts rotated 180 deg with the teams swapped
+soccer_start_mix = 0.8
+ball_spot_weights = [2, 2, 1]
+red_ball_share = 0.65
+upfield_share = 0.5
+
+[rl]
+horizon_seconds = 10.0
+kick_enabled = true
+
+[rl.self_play]
+mode = "shared"
+latest_share = 0.5
+scripted_share = 0.2
+snapshot_every = 1
+eval_lag = 1
+
+[rl.ppo]
+lr_decay = "linear"
+
+[rl.reward]
+base = "goal"
+shaping = [
+    { name = "pbrs_ball_to_goal", enabled = true, coef = 20.0 },
+    { name = "pbrs_ball_acquisition", enabled = true, coef = 2.0 },
+]
+
+[run]
+total_steps = 1_000_000

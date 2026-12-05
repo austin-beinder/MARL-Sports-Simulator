@@ -1,6 +1,6 @@
 ```
-Regression check: 10 cases x seeds [90, 91] vs results/silver
-Run: 2026-12-05 at commit 883a4db + uncommitted changes
+Regression check: 11 cases x seeds [90, 91] vs results/silver
+Run: 2026-12-05 at commit a0cf2c9 + uncommitted changes
 Comparison: exact
 This machine's environment differs from the record's; deltas may come from the machine, not the code:
   numpy: 2.5.3 -> 2.5.5
@@ -107,6 +107,7 @@ CHANGED    soccer_2v2_kickoff_pybullet  (final len_mean 135.25 -> 142.6)
            soccer_2v2_kickoff_pybullet_seed91/fingerprint.json: final weights differ
            eval_soccer_2v2_kickoff_pybullet_seed90.csv: 28 of 150 cells differ; first: row 1 (policy=ppo) len_mean 135.25 -> 142.6; max |delta| 18 (rel 1)
            eval_soccer_2v2_kickoff_pybullet_seed90_per_run.csv: 26 of 270 cells differ; first: row 1 (policy=ppo) len_mean 137.8 -> 152.5; max |delta| 30.5 (rel 1)
+NEW        soccer_2v2_self_play_pybullet  (not in the record yet; freeze it with --update)
 
-Summary: 10 changed
+Summary: 10 changed, 1 new
 ```

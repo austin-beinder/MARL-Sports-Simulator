@@ -10,9 +10,11 @@
 #     mirror (red's view of s, info and its actions).
 #   - 2026-12-05: The rl.self_play checks, the opponent pool, evaluation
 #     against the scripted red and head to head, a tiny frozen self-play run.
+#   - 2026-12-05: Shared self-play: red's rows and reward in the buffer, the
+#     masked minibatches, a tiny shared run.
 # ==============================================================================
 """Soccer self-play (docs/self_play_plan.md): a learned red through the ICD, mirrored spawns,
-the mirror (red's view)."""
+the mirror (red's view), the opponent pool, and shared training (red's rows in the buffer)."""
 
 import csv
 
@@ -26,6 +28,7 @@ from marl.common.spawn import (START_FREE_BALL, START_KICKOFF_BLUE, START_KICKOF
                                START_KICKOFF_RED_UPFIELD, START_POSSESSION, Spawn, mirror_spawn,
                                sample_spawn)
 from marl.envs import make_env
+from marl.rl.buffer import RolloutBuffer, valid_rows
 from marl.rl.evaluate import evaluate_head_to_head, run_episodes
 from marl.rl.networks import build_networks
 from marl.rl.obs import OWN_POSSESSION
@@ -374,7 +377,7 @@ def test_head_to_head_of_an_actor_with_itself():
     assert len(records) == cfg.run.eval_episodes
 
 
-@pytest.mark.parametrize("mode", ["frozen"])
+@pytest.mark.parametrize("mode", ["frozen", "shared"])
 def test_tiny_self_play_training_run(tmp_path, mode):
     cfg = self_play_cfg(mode=mode, n=2,
                         self_play={"latest_share": 0.4, "scripted_share": 0.3,
@@ -392,3 +395,53 @@ def test_tiny_self_play_training_run(tmp_path, mode):
     for name in ("start", "lag"):
         assert f"win_rate_vs_{name}" in evals[0]
     assert evals[-1]["lag_iteration"] == "2"  # eval_lag 1: the snapshot one iteration back
+    if mode == "shared":  # red's rows trained in some steps (its latest-self games), not all
+        trained = [float(r["red_rows_trained"]) for r in rows]
+        assert 0 < sum(trained) and all(0 <= x <= 1 for x in trained)
+    else:
+        assert "red_rows_trained" not in rows[0]
+
+
+# --- Shared self-play: red's rows train too (plan §4.4) ----------------------------------------
+def _shared_buffer(red_valid):
+    """A 4-step buffer, 2 blue + 2 red rows; each row's obs is its own id t * 4 + i."""
+    buf = RolloutBuffer(4, 4, 3, 2, {"move": 2}, n_blue=2)
+    for t in range(4):
+        ids = np.arange(4, dtype=np.float32) + 4 * t
+        buf.add(obs=np.repeat(ids[:, None], 3, axis=1), critic_in=np.zeros((4, 2)),
+                samples={"move": np.full((4, 2), 0.5)}, log_prob=np.zeros(4), value=np.zeros(4),
+                next_value=np.zeros(4), reward=1.0, terminated=False, truncated=False,
+                effective_terminal=False, red_reward=-1.0, red_valid=red_valid(t))
+    return buf
+
+
+def test_red_rows_get_reds_reward():
+    buf = _shared_buffer(lambda t: True)
+    buf.compute_advantages(gamma=0.9, lam=1.0)
+    assert np.all(buf.advantages[:, :2] > 0) and np.all(buf.advantages[:, 2:] < 0)
+    np.testing.assert_allclose(buf.advantages[:, :2], -buf.advantages[:, 2:])
+
+
+def test_minibatches_leave_out_rows_red_didnt_play():
+    buf = _shared_buffer(lambda t: t % 2 == 0)  # red trains at steps 0 and 2 only
+    buf.compute_advantages(gamma=0.9, lam=1.0)
+    seen = np.concatenate([mb.obs[:, 0].numpy() for mb in
+                           buf.minibatches(3, np.random.default_rng(0))])
+    want = [4 * t + i for t in range(4) for i in range(4) if i < 2 or t % 2 == 0]
+    assert sorted(seen.tolist()) == want  # 12 rows, split 4 / 4 / 4
+    assert valid_rows(buf, buf.advantages).shape == (12,)
+
+
+def test_without_red_rows_the_split_is_unchanged():
+    def split(buf):
+        buf.compute_advantages(gamma=0.9, lam=1.0)
+        return [mb.obs[:, 0].numpy().tolist() for mb in buf.minibatches(4, np.random.default_rng(3))]
+    plain = RolloutBuffer(4, 4, 3, 2, {"move": 2})
+    for t in range(4):
+        ids = np.arange(4, dtype=np.float32) + 4 * t
+        plain.add(obs=np.repeat(ids[:, None], 3, axis=1), critic_in=np.zeros((4, 2)),
+                  samples={"move": np.full((4, 2), 0.5)}, log_prob=np.zeros(4),
+                  value=np.zeros(4), next_value=np.zeros(4), reward=1.0, terminated=False,
+                  truncated=False, effective_terminal=False)
+    assert split(plain) == split(_shared_buffer(lambda t: True))
+

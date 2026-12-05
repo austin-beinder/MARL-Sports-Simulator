@@ -38,7 +38,9 @@
 #   - 2026-12-05: Self-play (docs/self_play_plan.md §4.3): each episode draws
 #     its red from the opponent pool; a learned red acts on the mirrored state
 #     (marl/rl/self_play.py), a scripted one is set by reset's red_policy
-#     option. EpisodeRecord.opponent says which. (Austin Beinder)
+#     option. EpisodeRecord.opponent says which. Shared self-play: red's rows
+#     (the actor on red's view) join the buffer after blue's, with red's own
+#     reward, valid only while red is the current actor. (Austin Beinder)
 # ==============================================================================
 """Rollout collection: step the env with the current policy and fill the buffer.
 
@@ -61,6 +63,10 @@ Self-play (2026-12-05, ``rl.self_play``, docs/self_play_plan.md §4.3): every ep
 from the ``OpponentPool``. A learned red (the current actor or a frozen snapshot) acts on the
 mirrored state (``mirror_state``: red's own view, attacking east), and its actions are rotated back
 into ``actions["red"]``; a scripted red is the env's own (reset's ``red_policy`` option).
+In ``shared`` mode every buffer step has red's rows after blue's: the actor acts on all of them at
+once, and while red is the current actor (``latest``) its rows train, with red's own reward (the
+reward module on the mirrored transition). Against a snapshot or the scripted red they are stored
+but marked invalid (their actions came from another policy, so they aren't PPO samples).
 """
 
 from __future__ import annotations
@@ -82,7 +88,8 @@ from marl.rl.obs import ObsBuilder
 # AI GENERATED (blue_pickup; PassMemory 2026-11-15)
 from marl.rl.reward import PassMemory, RewardModule, blue_pickup, effective_terminal
 ### AI GENERATED (2026-12-05: self-play)
-from marl.rl.self_play import SCRIPTED, Opponent, OpponentPool, mirror_state, red_actions
+from marl.rl.self_play import (LATEST, SCRIPTED, Opponent, OpponentPool, mirror_info, mirror_state,
+                               red_actions)
 ### END AI GENERATED
 from marl.rl.state import StateFlattener, parse_state
 
@@ -156,7 +163,12 @@ class RolloutStats:
 
 def make_buffer(cfg: Config, featurizer: Featurizer, actor: Actor) -> RolloutBuffer:
     head_dims = {name: head.action_dim for name, head in actor.heads.items()}
-    return RolloutBuffer(cfg.rl.ppo.rollout_steps, cfg.shared.n_blue, featurizer.obs_dim, featurizer.critic_dim, head_dims)
+    ### AI GENERATED (2026-12-05: shared self-play: red's rows after blue's)
+    n_blue = cfg.shared.n_blue
+    rows = n_blue + (cfg.shared.n_red if cfg.rl.self_play.mode == "shared" else 0)
+    return RolloutBuffer(cfg.rl.ppo.rollout_steps, rows, featurizer.obs_dim, featurizer.critic_dim,
+                         head_dims, n_blue=n_blue)
+    ### END AI GENERATED
 
 
 class RolloutCollector:
@@ -192,6 +204,8 @@ class RolloutCollector:
             raise ValueError("give both pool and opponent_rng, or neither")
         self.pool, self._opponent_rng = pool, opponent_rng
         self._opponent: Opponent | None = None
+        self._shared = cfg.rl.self_play.mode == "shared"  # red's rows train too
+        self._red_memory: PassMemory | None = None  # red's reward memory (shared mode)
         ### END AI GENERATED
 
     ### AI GENERATED
@@ -220,15 +234,26 @@ class RolloutCollector:
             call_lp = (self.actor.head_log_prob(torch.from_numpy(obs), samples, CALL).numpy()
                        if CALL in samples else None)
             ### END AI GENERATED
-            move = samples[MOVE].numpy()
-            actions = actions_from_samples(samples)  # AI GENERATED (kick heads too)
+            ### AI GENERATED (2026-12-05: shared self-play: rows n_blue.. are red's)
+            n_blue = self.cfg.shared.n_blue
+            blue_samples = ({h: x[:n_blue] for h, x in samples.items()} if self._shared
+                            else samples)
+            move = blue_samples[MOVE].numpy()
+            actions = actions_from_samples(blue_samples)  # AI GENERATED (kick heads too)
+            ### END AI GENERATED
             speed += float(commanded_speed_fraction(move).mean())
             ### AI GENERATED (2026-12-05: a learned red acts on its own, mirrored view)
+            red_view = None  # red's actions in its own view (shared: its rows' samples)
+            red_trains = self._shared and self._opponent.kind == LATEST
             if self._opponent is not None and self._opponent.kind != SCRIPTED:
-                red_obs, _ = self.featurize(mirror_state(s))
-                with torch.no_grad():
-                    red_samples, _ = self._opponent.actor.act(torch.from_numpy(red_obs))
-                actions["red"] = red_actions(actions_from_samples(red_samples))
+                if red_trains:
+                    red_view = actions_from_samples({h: x[n_blue:] for h, x in samples.items()})
+                else:
+                    red_obs = obs[n_blue:] if self._shared else self.featurize(mirror_state(s))[0]
+                    with torch.no_grad():
+                        red_samples, _ = self._opponent.actor.act(torch.from_numpy(red_obs))
+                    red_view = actions_from_samples(red_samples)
+                actions["red"] = red_actions(red_view)
             ### END AI GENERATED
 
             s_next, terminated, truncated, info = self.env.step(actions)
@@ -239,7 +264,14 @@ class RolloutCollector:
                                          self._reward_memory)
             shaping += parts.shaping
             self._ep_base += parts.base
-            obs_next, cin_next = self.featurize(s_next)
+            ### AI GENERATED (2026-12-05: red's own reward, on the mirrored transition)
+            red_reward = 0.0
+            if red_trains:
+                red_reward = self.reward_fn.parts(
+                    mirror_state(s), red_view, mirror_state(s_next), eff, truncated,
+                    mirror_info(info, self.cfg.shared.n_red), self._red_memory).total
+            ### END AI GENERATED
+            obs_next, cin_next = self._features(s_next)  # AI GENERATED (2026-12-05: red's rows too)
             with torch.no_grad():
                 # V(true s_{t+1}), BEFORE any reset (#12): at an episode end this is the
                 # final state; at the rollout end it is the live state.
@@ -258,6 +290,8 @@ class RolloutCollector:
                 effective_terminal=eff,
                 pickup=blue_pickup(info),  # AI GENERATED (2026-11-14)
                 call_log_prob=call_lp,  # AI GENERATED (2026-11-14)
+                red_reward=red_reward,  # AI GENERATED (2026-12-05)
+                red_valid=red_trains,  # AI GENERATED (2026-12-05)
             )
             if terminated or truncated:
                 episodes.append(
@@ -301,5 +335,17 @@ class RolloutCollector:
         self._ep_base = 0.0  # unscaled base rewards summed over the episode (it may span rollouts)
         # AI GENERATED (2026-11-08): pass bookkeeping
         self._reward_memory = self.reward_fn.new_episode()
-        self._obs, self._cin = self.featurize(self._s)
+        self._red_memory = self.reward_fn.new_episode()  # AI GENERATED (2026-12-05)
+        self._obs, self._cin = self._features(self._s)  # AI GENERATED (2026-12-05: was featurize)
         self._value = None
+
+    ### AI GENERATED (2026-12-05: shared self-play)
+    def _features(self, s: dict) -> tuple[np.ndarray, np.ndarray]:
+        """The buffer rows' actor observations and critic inputs: blue's, then in shared mode
+        red's (the same featurizer on red's mirrored view)."""
+        obs, cin = self.featurize(s)
+        if not self._shared:
+            return obs, cin
+        red_obs, red_cin = self.featurize(mirror_state(s))
+        return np.concatenate([obs, red_obs]), np.concatenate([cin, red_cin])
+    ### END AI GENERATED
