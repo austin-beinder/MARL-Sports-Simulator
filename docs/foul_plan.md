@@ -9,11 +9,14 @@ Usage:
     reward, the restart and the PR breakdown. The idea (a foul for too long in contact,
     charged to the player doing the pushing, worth a fraction of a goal to the other team) is
     the student's; the decisions in §9 are left to the student.
+  - 2026-12-05: Recorded the decisions (§9), measured teammate contacts (§1), added teammate
+    fouls, and brought the rules in line with what was built (the carrier pushing harder is
+    the one at fault, §3).
 -->
 
 # Foul plan: no more scrums
 
-Status: **draft**, waiting on the decisions in §9. Soccer only (PyBullet).
+Status: **accepted** (decisions in §9), being built. Soccer self-play only (PyBullet).
 
 ## 0. Summary
 
@@ -68,6 +71,20 @@ What this says:
 (Script: a hook on `SoccerEnv._update_rules`, run from the scratchpad; the plan's PR 1 adds the
 contact timers that make it part of the env.)
 
+**Teammates** (the same games, measured afterwards): two teammates touch about 10% of the time in
+self-play (each team), with contacts as short as the opposing ones (median 0.15 s). Contacts over
+1 s: 0.17-0.18 a game per team (14-16% of games). Against the scripted red the blues touch 18-20%
+of the time; the dribbling reds, who trail their own carrier, 41-59%.
+
+| Games | Team | In contact, share of time | Median / 90th / 99th percentile (s) | Over 1 s per game | Games with one |
+| --- | --- | --- | --- | --- | --- |
+| `self_play` vs itself | blue | 10% | 0.15 / 0.74 / 1.62 | 0.17 | 14% |
+| `self_play` vs itself | red | 11% | 0.16 / 0.75 / 1.86 | 0.18 | 16% |
+| `self_play` vs the scripted red | blue | 20% | 0.23 / 1.12 / 2.43 | 0.76 | 35% |
+| `two_v_two` vs the scripted red | blue | 18% | 0.21 / 1.11 / 2.24 | 0.47 | 29% |
+
+So in self-play a 1 s rule calls about one opposing foul and 0.35 teammate fouls a game today.
+
 ## 2. What counts as a contact
 
 - **Per pair.** The env keeps a timer for each (blue i, red j) pair. It reads the same contact
@@ -87,8 +104,12 @@ contact timers that make it part of the env.)
 
 At the tick a pair's contact passes `foul_time`:
 
-1. **One of them holds the ball:** the other one fouled (your rule). The carrier is never at
-   fault: it can't win the ball by being touched, and the defender has already had its roll.
+1. **One of them holds the ball:** the other one fouled (your rule), unless the carrier pushed
+   harder by `push_margin` or more. As first planned the carrier was never at fault, but then a
+   carrier could drive into a defender who stands still and win a free kick for it; building
+   it showed the steal roll often hands the ball over on the first touch, so the "carrier" is
+   often the one doing the pushing. So the harder pusher is at fault here too, and only an even
+   push goes against the player without the ball.
 2. **Neither holds it:** compare how hard each pushed. Each player's *approach speed* is its
    own velocity along the line toward the other (`v_i · (p_j - p_i) / |p_j - p_i|`), averaged
    over the contact. The one with the larger average approach fouled. A player standing still
@@ -204,23 +225,26 @@ Options:
    `curriculum/soccer_1v1.toml` (fouls on, `contact_obs` on, 1M steps), a fouls panel in the
    soccer figure (fouls per game and `contact_share`), AGENTS.md, results.
 
-## 8. Not in scope
+### 7a. Teammate fouls (added with the decisions)
 
-- **Teammates bunching.** Blues touching blues isn't a foul. If the blues still huddle once the
-  scrums are gone, the pass stages' `receiver_spacing` term (a pay for blue pairs about
-  `spacing_distance` apart) can be switched on in soccer as well.
+`[shared.soccer] teammate_fouls`: two teammates in contact for `foul_time` foul too, "a slightly
+less egregious own goal": the team concedes `rl.reward.teammate_foul_value` (0.2 goals, against
+0.25 for fouling an opponent) to the other side, the harder pusher (or both, if even) pays
+`foul_individual`, and the two are moved `foul_separation` apart. Nobody gets the ball: a free
+kick to the opponents for two blues bumping would be out of all proportion.
+
+## 8. Not in scope
 - Yellow cards, sending players off, advantage, penalty kicks.
 - Keep-away: red touching the carrier is already the end of the episode there.
 
-## 9. Decisions needed
+## 9. Decisions (Austin Beinder, 2026-12-05)
 
-1. **What a foul costs:** a quarter goal to the other team plus a quarter to the pusher
-   (recommended, §4.2), the team part only, or a full goal that ends the game (your first
-   idea; with about one foul a game in self-play today, early training would be mostly
-   "goals" from fouls).
-2. **Neither player has the ball:** the pusher by approach speed, both charged when it's even
-   (recommended, §3), or never a foul without the ball involved (simpler, but it leaves ~90%
-   of today's long contacts alone).
-3. **The restart:** a free kick (recommended, §5) or none.
-4. **`foul_time`:** 1 s (recommended, §1), or start at 2 s and tighten to 1 s over the stage.
-5. **The scripted red:** lets go (recommended, §6), plays on and gets called, or never called.
+1. **Cost:** a quarter goal to the other team, plus the individual charge to the pusher.
+2. **Neither player has the ball:** the harder pusher; both when it's even.
+3. **Restart:** the free kick ("more like real soccer").
+4. **`foul_time`:** 1 s.
+5. **The scripted red:** no fouls at all in a game against it, either way: the rules are for the
+   self-play learners only. So `eval.csv`'s games against the scripted red stay comparable with
+   the earlier stages, and §6's options are moot.
+6. **Teammates** (Austin's addition): extended contact between teammates is a foul too, a
+   slightly smaller one (§7a).

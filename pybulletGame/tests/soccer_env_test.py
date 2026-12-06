@@ -15,7 +15,9 @@
 #   - 2026-11-28: Moved this AI citation out of the module docstring into a # block,
 #     the team format; no behaviour change. (JC Stinson III)
 #   - 2026-12-05: Tests for red_policy = "learned" (red's commands and kicks, blue's speed rules,
-#     the checks on red's actions, reset's red_policy option). (Austin Beinder)
+#     the checks on red's actions, reset's red_policy option); tests for fouls (the pusher, even
+#     pushes, the carrier, the free kick, teammates, short contacts, no fouls against a scripted
+#     red). (Austin Beinder)
 # ==============================================================================
 """Tests for soccer_env.py (goals end the game, red possession doesn't, the chasing
 and the dribbling red, red_carry_speed_multiplier, time-outs, team sizes, separate
@@ -423,6 +425,93 @@ class TestKeepAwayKicksUnchanged(unittest.TestCase):
             self.assertIs(env.ball.possession_player, env.blue)  # the kick rebounded
         finally:
             env.close()
+
+
+class TestFouls(SoccerEnvTestCase):
+    """2026-12-05: fouls (docs/foul_plan.md): a contact of foul_time s between opponents."""
+
+    config = dataclasses.replace(CONFIG, n_blue=2, n_red=2, red_policy="learned", fouls=True)
+    APART = {"blue_positions": [(0.0, 0.0), (-6.0, 4.0)], "red_positions": [(0.6, 0.0), (6.0, 4.0)],
+             "ball_position": (0.0, -4.0)}  # blue 0 and red 0 nearly touching, the ball loose
+
+    def push(self, blue=(0.0, 0.0), red=(0.0, 0.0), steps=40, options=None):
+        """Step until the first foul (returns it and the step's info) or `steps` run out."""
+        self.env.reset(seed=0, options=options or self.APART)
+        for _ in range(steps):
+            _, _, _, _, info = self.env.step([blue, (0.0, 0.0)], red_action=[red, (0.0, 0.0)])
+            if info["fouls"]:
+                return info["fouls"][0], info
+        return None, info
+
+    def test_the_pusher_fouls_and_the_other_side_gets_a_free_kick(self):
+        foul, _ = self.push(blue=(2.0, 0.0))
+        blue, red = self.env.blues[0], self.env.reds[0]
+        self.assertIsNotNone(foul)
+        self.assertEqual(foul.charged, [blue])
+        self.assertEqual(foul.team, Team.BLUE)
+        self.assertIs(foul.free_kick, red)
+        self.assertAlmostEqual(foul.contact_time, 1.0, delta=0.06)
+        self.assertIs(self.env.ball.possession_player, red)  # the ball comes to the fouled player
+        self.assertGreaterEqual(float(np.linalg.norm(blue.position[:2] - red.position[:2])), 1.99)
+
+    def test_even_pushes_foul_both_and_only_move_them_apart(self):
+        foul, _ = self.push(blue=(2.0, 0.0), red=(-2.0, 0.0))
+        self.assertIsNotNone(foul)
+        self.assertCountEqual(foul.charged, [self.env.blues[0], self.env.reds[0]])
+        self.assertEqual(foul.team, Team.NONE)
+        self.assertIsNone(foul.free_kick)
+        self.assertIsNone(self.env.ball.possession_player)  # nobody gets the ball
+        gap = float(np.linalg.norm(self.env.blues[0].position[:2] - self.env.reds[0].position[:2]))
+        self.assertGreater(gap, 1.4)  # about 0.5 m touching + foul_separation
+
+    def test_a_carrier_pushing_a_still_player_fouls(self):
+        # the first touch's steal roll may hand the ball over either way; whoever holds it at the
+        # foul, the red driving into a still blue is the one charged
+        options = {key: value for key, value in self.APART.items() if key != "ball_position"}
+        foul, _ = self.push(red=(-2.0, 0.0), options={**options, "red_ball_holder": 0})
+        self.assertIsNotNone(foul)
+        self.assertEqual(foul.charged, [self.env.reds[0]])
+        self.assertIs(self.env.ball.possession_player, self.env.blues[0])
+
+    def test_short_contacts_are_no_foul(self):
+        self.env.reset(seed=0, options=self.APART)
+        for _ in range(10):  # 0.5 s of pushing...
+            _, _, _, _, info = self.env.step([(2.0, 0.0), (0.0, 0.0)], red_action=[(0.0, 0.0)] * 2)
+            self.assertEqual(info["fouls"], [])
+        self.assertEqual(len(self.env.contact_times()), 1)
+        self.assertGreater(next(iter(self.env.contact_times().values())), 0.3)
+        for _ in range(30):  # ...then back off
+            _, _, _, _, info = self.env.step([(-2.0, 0.0), (0.0, 0.0)], red_action=[(0.0, 0.0)] * 2)
+            self.assertEqual(info["fouls"], [])
+        self.assertEqual(self.env.contact_times(), {})
+
+    def test_teammates_foul_only_with_teammate_fouls(self):
+        options = {"blue_positions": [(0.0, 0.0), (0.6, 0.0)], "red_positions": [(6.0, 4.0), (6.0, -4.0)],
+                   "ball_position": (0.0, -4.0)}
+        self.env.reset(seed=0, options=options)
+        for _ in range(40):
+            _, _, _, _, info = self.env.step([(2.0, 0.0), (0.0, 0.0)], red_action=[(0.0, 0.0)] * 2)
+            self.assertEqual(info["fouls"], [])
+        self.env.close()
+        self.env = SoccerEnv(dataclasses.replace(self.config, teammate_fouls=True))
+        self.env.reset(seed=0, options=options)
+        for _ in range(40):
+            _, _, _, _, info = self.env.step([(2.0, 0.0), (0.0, 0.0)], red_action=[(0.0, 0.0)] * 2)
+            if info["fouls"]:
+                break
+        foul = info["fouls"][0]
+        self.assertTrue(foul.teammates)
+        self.assertEqual(foul.charged, [self.env.blues[0]])
+        self.assertEqual(foul.team, Team.BLUE)
+        self.assertIsNone(foul.free_kick)
+
+    def test_no_fouls_against_a_scripted_red(self):
+        self.env.reset(seed=0, options={**self.APART, "red_policy": "chase"})
+        self.assertFalse(self.env.fouls_on)
+        for _ in range(40):
+            _, _, _, _, info = self.env.step([(2.0, 0.0), (0.0, 0.0)])
+            self.assertEqual(info["fouls"], [])
+        self.assertEqual(self.env.contact_times(), {})
 
 
 if __name__ == "__main__":

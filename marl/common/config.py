@@ -55,7 +55,8 @@
 #   - 2026-12-05: Self-play (docs/self_play_plan.md): red_policy "learned" and
 #     shared.start.mirror_share. (Austin Beinder)
 #   - 2026-12-05: The [rl.self_play] table (the opponent pool, plan §4.4) and
-#     its checks. (Austin Beinder)
+#     its checks; soccer fouls (docs/foul_plan.md): the [shared.soccer] foul
+#     keys, rl.contact_obs and the rl.reward foul values. (Austin Beinder)
 # ==============================================================================
 """Configuration schema, TOML loading and validation.
 
@@ -209,6 +210,19 @@ class SoccerShared:
     # 2026-11-24: a red carrying the ball moves at red_max_speed x this (1.0: no slower than
     # without it). 0.75 with red_max_speed 2.0 is blue's own 1.5 m/s carry, so blue can catch it.
     red_carry_speed_factor: float = 1.0
+    ### AI GENERATED (2026-12-05: fouls, docs/foul_plan.md; pybulletGame.SoccerConfig has the rules)
+    # Only in self-play games (red_policy = "learned"); a game against a scripted red calls none.
+    # A blue and a red in contact for foul_time s foul: the harder pusher, or when it's even the
+    # one without the ball (both if neither has it). One player's foul is a free kick for the
+    # other; rl.reward.foul_value prices it.
+    fouls: bool = False
+    teammate_fouls: bool = False  # two teammates in contact that long foul too
+    foul_time: float = 1.0  # s
+    foul_grace: float = 0.1  # s a contact may drop out without ending
+    push_margin: float = 0.2  # m/s: pushes this close are even
+    free_kick_distance: float = 2.0  # m: the fouled player's opponents are moved out to this
+    foul_separation: float = 1.0  # m: offsetting and teammate fouls move the two this far apart
+    ### END AI GENERATED
 ### END AI GENERATED
 
 
@@ -268,6 +282,13 @@ class RewardConfig:
     # 2026-11-13, pass_catch: what a pass straight back to the blue who passed to the kicker pays,
     # as a fraction of a pass to anyone else (1 = no difference)
     return_pass_factor: float = 1.0
+    ### END AI GENERATED
+    ### AI GENERATED (2026-12-05: soccer fouls, docs/foul_plan.md; only shared.soccer.fouls calls any)
+    # The goal reward's price of a foul, in goals (zero-sum: the other team gets it)...
+    foul_value: float = 0.25
+    teammate_foul_value: float = 0.2  # ...of two teammates fouling each other
+    # charged to the fouling player alone, in goals, on top of the team's price
+    foul_individual: float = 0.25
     ### END AI GENERATED
 
 
@@ -339,6 +360,9 @@ class RLConfig:
     # (2026-11-14: the call head alone, per blue, not the team reward).
     call_enabled: bool = False
     ### END AI GENERATED
+    # AI GENERATED (2026-12-05, docs/foul_plan.md §4.3): each player sees its contact time with
+    # every opponent (and teammate) over foul_time, and the critic each player's longest
+    contact_obs: bool = False
     reward: RewardConfig = field(default_factory=RewardConfig)
     ppo: PPOConfig = field(default_factory=PPOConfig)
     self_play: SelfPlayConfig = field(default_factory=SelfPlayConfig)  # AI GENERATED (2026-12-05)
@@ -595,6 +619,18 @@ def _validate_shared(s: SharedConfig) -> None:
     _require(s.soccer.red_policy != "learned" or s.scenario == "soccer",
              "shared.soccer.red_policy = 'learned' needs the soccer scenario")
     ### END AI GENERATED
+    ### AI GENERATED (2026-12-05: fouls)
+    so = s.soccer
+    _require(not so.fouls or so.red_policy == "learned",
+             "shared.soccer.fouls needs red_policy = 'learned' (fouls are for self-play only)")
+    _require(not so.teammate_fouls or so.fouls, "shared.soccer.teammate_fouls needs fouls")
+    _require(so.foul_time > 0, "shared.soccer.foul_time must be > 0")
+    _require(0 <= so.foul_grace < so.foul_time, "shared.soccer.foul_grace must be in [0, foul_time)")
+    _require(so.push_margin >= 0, "shared.soccer.push_margin must be >= 0")
+    _require(so.free_kick_distance > 2 * s.player_radius,
+             "shared.soccer.free_kick_distance must exceed the player diameter")
+    _require(so.foul_separation > 0, "shared.soccer.foul_separation must be > 0")
+    ### END AI GENERATED
 
 
 def _validate_rl(cfg: Config) -> None:
@@ -656,6 +692,11 @@ def _validate_rl(cfg: Config) -> None:
              "the pbrs_ball_to_goal shaping term needs the soccer scenario")
 
     _validate_self_play(cfg)  # AI GENERATED (2026-12-05)
+    ### AI GENERATED (2026-12-05: fouls)
+    _require(not rl.contact_obs or s.soccer.fouls, "rl.contact_obs needs shared.soccer.fouls")
+    for name in ("foul_value", "teammate_foul_value", "foul_individual"):
+        _require(getattr(rw, name) >= 0, f"rl.reward.{name} must be >= 0")
+    ### END AI GENERATED
 
     p = rl.ppo
     for name in ("rollout_steps", "num_minibatches", "update_epochs"):

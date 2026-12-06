@@ -18,7 +18,9 @@
 #     the team format; no behaviour change. (JC Stinson III)
 #   - 2026-12-05: red_policy = "learned" (docs/self_play_plan.md §4.1): step() takes red's commands
 #     and kicks, and a learned red moves under blue's speed rules. reset's "red_policy" option sets
-#     the policy for one game. Decisions by Austin Beinder.
+#     the policy for one game. Fouls (docs/foul_plan.md), in games with a learned red: contact
+#     timers per pair of players, the fault rule, the free kick and the separation, info["fouls"]
+#     and contact_times(). Decisions by Austin Beinder.
 # ==============================================================================
 """The "gym" layer for soccer. Like keep_away_env.KeepAwayEnv, it owns its own pybullet simulation
 and is the only thing the RL code needs to talk to:
@@ -48,12 +50,21 @@ Rules of soccer (this version):
   ball can be scaled too (free_speed_multiplier).
 - By default the two teams line up kickoff_distance either side of the centre spot, spread across
   the field spawn_separation apart, with the ball on the spot. reset's options override that.
+- Fouls (2026-12-05, docs/foul_plan.md; config.fouls, only in games where red is "learned"): a
+  blue and a red in contact for foul_time seconds (a gap of up to foul_grace doesn't end a contact)
+  is a foul, by the one who pushed harder (its velocity toward the other, averaged over the
+  contact). If their pushes are within push_margin m/s of each other, the one without the ball
+  fouled, or both if neither has it (offsetting fouls). A foul by one player is a free kick:
+  the fouled player gets the ball where it stands, and every opponent within free_kick_distance of
+  it is moved straight out to that distance. Offsetting fouls only move the two apart
+  (foul_separation). With config.teammate_fouls, two teammates in contact that long foul too (the
+  harder pusher, or both), and are moved apart. info["fouls"] lists the step's fouls (Foul).
 """
 
 ### AI GENERATED
 import random
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 import numpy as np
@@ -118,6 +129,45 @@ class SoccerConfig:
     # A red holding the ball moves at red_max_speed x this (2026-11-24; 1.0: as fast as without it)
     red_carry_speed_multiplier: float = 1.0
 
+    # Fouls (2026-12-05, docs/foul_plan.md; see the module docstring). Only in games with a learned
+    # red: a scripted red never fouls and is never fouled.
+    fouls: bool = False
+    teammate_fouls: bool = False  # two teammates in contact foul too (needs fouls)
+    foul_time: float = 1.0  # s of contact that make a foul
+    foul_grace: float = 0.1  # s a contact may drop out without ending
+    push_margin: float = 0.2  # m/s: pushes this close are even (both players fouled)
+    free_kick_distance: float = 2.0  # m: opponents of the fouled player are moved out to this
+    foul_separation: float = 1.0  # m: offsetting fouls and teammate fouls move the two this far apart
+
+
+@dataclass
+class Contact:
+    """Two players touching (2026-12-05): since physics step `start`, last touching at `last`;
+    `push_a` / `push_b` sum each player's velocity toward the other over the `ticks` touching
+    steps."""
+
+    start: int
+    last: int
+    push_a: float = 0.0
+    push_b: float = 0.0
+    ticks: int = 0
+
+
+@dataclass
+class Foul:
+    """One foul (2026-12-05). `charged` are the players at fault (one, or both of `players`);
+    `team` concedes it (None for offsetting fouls between opponents); `free_kick` is the player
+    given the ball (None if nobody was); `carrier`: the fouled player held the ball."""
+
+    players: tuple
+    charged: list
+    team: Team
+    teammates: bool
+    free_kick: Optional[Player] = None
+    carrier: bool = False
+    contact_time: float = 0.0
+    moved: list = field(default_factory=list)
+
 
 class SoccerEnv:
 
@@ -158,6 +208,9 @@ class SoccerEnv:
         self.possession_events: list = []
         self.game_steps = 0
         self.winner = Team.NONE
+        self.fouls_on = False  # 2026-12-05: this game calls fouls (config.fouls, a learned red)
+        self.contacts: dict = {}  # 2026-12-05: (player, player) -> Contact
+        self.fouls: list = []  # 2026-12-05: this step's fouls
         self.last_goal = None  # the GoalEvent that ended the game
         self.score = {Team.BLUE: 0, Team.RED: 0}
 
@@ -248,6 +301,9 @@ class SoccerEnv:
         self._last_holder = self.ball.possession_player
         self.kicks_applied = [False] * len(self.blues)
         self.red_kicks_applied = [False] * len(self.reds)
+        self.fouls_on = cfg.fouls and red_mode == "learned"  # 2026-12-05
+        self.contacts = {}
+        self.fouls = []
 
         if self.render_mode == "human":
             p.configureDebugVisualizer(p.COV_ENABLE_GUI, 0, physicsClientId=c)  # hide the side panels
@@ -295,6 +351,7 @@ class SoccerEnv:
         if red_kicks is None:
             red_kicks = [None] * len(self.reds)
         self.possession_events = []
+        self.fouls = []  # 2026-12-05
 
         # Kicks happen before the physics steps, so "holds the ball" means at the start of the step
         self.kicks_applied = self._kick(self.blues, kicks)
@@ -318,6 +375,8 @@ class SoccerEnv:
             self.ball.check_held_contacts()
 
             self.game_steps += 1
+            if self.fouls_on:  # 2026-12-05
+                self._update_fouls()
             self._update_rules()
             if self.winner != Team.NONE:
                 break  # stop the moment someone scores, even partway through the action
@@ -383,6 +442,126 @@ class SoccerEnv:
             self.close()
         except Exception:  # pylint: disable=broad-except
             pass  # e.g. a constructor that failed before connecting, or interpreter shutdown
+
+    # ---------- Fouls (2026-12-05, docs/foul_plan.md) ----------
+
+    def contact_times(self) -> dict:
+        """How long (s) each pair of players now in contact has been, keyed by (player, player)
+        in index order (blues first, then reds). Only pairs that can foul: opponents, and
+        teammates with config.teammate_fouls. Empty when this game calls no fouls."""
+        return {pair: (self.game_steps - c.start + 1) * self.time_step
+                for pair, c in self.contacts.items()}
+
+    def _update_fouls(self) -> None:
+        """Once per physics step: track every contact that can foul, and call the fouls."""
+        cfg = self.config
+        players = [*self.blues, *self.reds]
+        index = {id(q): k for k, q in enumerate(players)}
+        touching = set()
+        for a in players:
+            for other in a.collided_entities:
+                k = index.get(id(other))
+                if k is None:
+                    continue
+                b = players[k]
+                if a.team == b.team and not cfg.teammate_fouls:
+                    continue
+                touching.add((a, b) if index[id(a)] < k else (b, a))
+        for a, b in touching:
+            c = self.contacts.get((a, b))
+            if c is None:
+                c = self.contacts[(a, b)] = Contact(start=self.game_steps, last=self.game_steps)
+            c.last = self.game_steps
+            gap = np.asarray(b.position[:2]) - np.asarray(a.position[:2])
+            dist = float(np.linalg.norm(gap))
+            if dist > 1e-9:
+                u = gap / dist
+                c.push_a += float(np.dot(a.velocity[:2], u))
+                c.push_b += float(np.dot(b.velocity[:2], -u))
+            c.ticks += 1
+        grace = round(cfg.foul_grace / self.time_step)
+        for pair in [pair for pair, c in self.contacts.items() if self.game_steps - c.last > grace]:
+            del self.contacts[pair]
+
+        due = [(self.game_steps - c.start + 1, pair) for pair, c in self.contacts.items()
+               if (self.game_steps - c.start + 1) * self.time_step >= cfg.foul_time - 1e-9]
+        moved: set = set()
+        for _, pair in sorted(due, key=lambda d: -d[0]):  # the longest contact first
+            if pair not in self.contacts or moved & {id(pair[0]), id(pair[1])}:
+                continue  # a restart this step already broke this contact up
+            foul = self._call_foul(pair, self.contacts.pop(pair))
+            moved |= {id(q) for q in foul.moved}
+            self.fouls.append(foul)
+
+    def _call_foul(self, pair: tuple, contact: Contact) -> Foul:
+        """Decide who fouled (see the module docstring) and restart play."""
+        cfg = self.config
+        a, b = pair
+        holder = self.ball.possession_player
+        teammates = a.team == b.team
+        push_a, push_b = contact.push_a / max(contact.ticks, 1), contact.push_b / max(contact.ticks, 1)
+        if not teammates and holder in pair:  # the harder pusher; even: the one without the ball
+            carrier_push, other_push = (push_a, push_b) if holder is a else (push_b, push_a)
+            charged = [holder if carrier_push - other_push >= cfg.push_margin
+                       else (b if holder is a else a)]
+        elif abs(push_a - push_b) < cfg.push_margin:
+            charged = [a, b]
+        else:
+            charged = [a] if push_a > push_b else [b]
+        foul = Foul(players=pair, charged=charged, teammates=teammates,
+                    team=a.team if teammates else (charged[0].team if len(charged) == 1 else Team.NONE),
+                    carrier=holder in pair and holder not in charged,
+                    contact_time=(self.game_steps - contact.start + 1) * self.time_step)
+        if teammates or len(charged) == 2:
+            foul.moved = self._separate(a, b)
+        else:
+            victim = b if charged[0] is a else a
+            foul.free_kick = victim
+            foul.moved = self._free_kick(victim)
+        return foul
+
+    def _free_kick(self, victim: Player) -> list:
+        """The fouled player gets the ball where it stands; every opponent within
+        free_kick_distance is moved straight out to it. Returns the players moved."""
+        cfg = self.config
+        if self.ball.possession_player is not victim:
+            self.ball._player_takes_possession(victim)
+        here = np.asarray(victim.position[:2], dtype=float)
+        moved = [victim]
+        for q in (self.reds if victim.team == Team.BLUE else self.blues):
+            gap = np.asarray(q.position[:2], dtype=float) - here
+            dist = float(np.linalg.norm(gap))
+            if dist >= cfg.free_kick_distance:
+                continue
+            if dist < 1e-9:  # straight back toward its own goal
+                gap, dist = np.array([1.0 if q.team == Team.RED else -1.0, 0.0]), 1.0
+            self._teleport(q, here + gap / dist * cfg.free_kick_distance)
+            moved.append(q)
+        return moved
+
+    def _separate(self, a: Player, b: Player) -> list:
+        """Move two players foul_separation apart along the line between them."""
+        gap = np.asarray(b.position[:2], dtype=float) - np.asarray(a.position[:2], dtype=float)
+        dist = float(np.linalg.norm(gap))
+        u = gap / dist if dist > 1e-9 else np.array([0.0, 1.0])
+        half = self.config.foul_separation / 2
+        self._teleport(a, np.asarray(a.position[:2], dtype=float) - u * half)
+        self._teleport(b, np.asarray(b.position[:2], dtype=float) + u * half)
+        return [a, b]
+
+    def _teleport(self, player: Player, xy) -> None:
+        """Put a player at (x, y), kept inside the walls, standing still. A carrier keeps the ball."""
+        cfg = self.config
+        x = float(np.clip(xy[0], -cfg.field_length / 2 + cfg.player_radius, cfg.field_length / 2 - cfg.player_radius))
+        y = float(np.clip(xy[1], -cfg.field_width / 2 + cfg.player_radius, cfg.field_width / 2 - cfg.player_radius))
+        # the slider joints are relative to the body's base (as in Ball._player_takes_possession)
+        bx, by, _ = p.getBasePositionAndOrientation(player.body_id, physicsClientId=self.client)[0]
+        p.resetJointState(player.body_id, 0, targetValue=x - bx, targetVelocity=0, physicsClientId=self.client)
+        p.resetJointState(player.body_id, 1, targetValue=y - by, targetVelocity=0, physicsClientId=self.client)
+        player.sync_from_pybullet()
+        if self.ball.possession_player is player:
+            self.ball._player_takes_possession(player)  # snap the ball back above it
+            self.ball.sync_from_pybullet()
 
     # ---------- Red's fixed policy ----------
 
@@ -489,6 +668,7 @@ class SoccerEnv:
             "game_time": self.game_steps * self.time_step,
             "kicks": list(self.kicks_applied),
             "red_kicks": list(self.red_kicks_applied),  # 2026-12-05
+            "fouls": list(self.fouls),  # 2026-12-05
             "goal": self.last_goal,
             "score": dict(self.score),
         }
