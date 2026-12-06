@@ -8,7 +8,7 @@
 #     through the ICD: the config checks, the foul event, the free kick's
 #     possession change and the contact times in s; then the RL side: parsing,
 #     rl.contact_obs, the warm start, the mirror, the foul prices, the per-player
-#     charge in the buffer and a short training run.
+#     charge in the buffer and a short training run with the figure's panel.
 # ==============================================================================
 """Tests for soccer fouls (docs/foul_plan.md). The env side of the ICD: ``shared.soccer.fouls`` and
 its checks, the ``foul`` event, the free kick's possession change, and each player's contact
@@ -25,6 +25,7 @@ import torch
 
 from marl.common.config import config_from_dict, config_to_dict
 from marl.envs import make_env
+from marl.reporting.plots import fig_soccer_stages
 from marl.rl.buffer import RolloutBuffer
 from marl.rl.checkpoint import warm_start
 from marl.rl.networks import MOVE, build_networks
@@ -295,3 +296,4 @@ def test_a_short_self_play_run_with_fouls_logs_them(tmp_path):
         evals = list(csv.DictReader(fh))
     assert evals[0]["fouls_blue"] == "nan"  # eval.csv's scripted games call no fouls
     assert evals[0]["contact_share_vs_start"] != "nan"  # the head-to-head games do
+    assert fig_soccer_stages(result.out_dir, tmp_path).is_file()  # with the fouls panel

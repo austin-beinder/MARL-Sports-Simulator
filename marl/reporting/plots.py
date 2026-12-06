@@ -75,7 +75,9 @@
 #   - 2026-12-05: The soccer figure's self-play panel (docs/self_play_plan.md
 #     §4.5), once a stage logs head-to-head games: eval win rates against the
 #     stage's starting actor and the lagged snapshot, and the training win
-#     rate against pool snapshots. (Austin Beinder)
+#     rate against pool snapshots; and a fouls panel (docs/foul_plan.md) once a
+#     stage calls fouls: fouls per game by kind and the share of steps with a
+#     blue-red contact. (Austin Beinder)
 # ==============================================================================
 """Report figures. Reads only CSVs that training, ``scripts/evaluate.py`` and
 ``scripts/calibrate.py`` already wrote, so making figures never re-runs anything.
@@ -1098,10 +1100,13 @@ def fig_soccer_stages(run_dir: str | Path, out_dir: Path) -> Path | None:
     ### END AI GENERATED
     ### AI GENERATED (2026-12-05: a self-play panel, once a stage plays head to head)
     self_play = any("win_rate_vs_start" in (_stage_data(d)[1] or [{}])[0] for d, _, _ in stages)
-    n_panels = 4 + by_start + self_play
+    fouls = any("ep_contact_share" in (_stage_data(d)[0] or [{}])[0] for d, _, _ in stages)
+    n_panels = 4 + by_start + fouls + self_play
     fig, axes = plt.subplots(n_panels, 1, figsize=(10, 11 + 2.5 * (n_panels - 4)),
                              sharex=True, layout="constrained")
     sp_ax = axes[-1] if self_play else None
+    foul_ax = axes[4 + by_start] if fouls else None  # fouls: before the self-play panel
+    contact_ax = foul_ax.twinx() if fouls else None
     ### END AI GENERATED
     off, smooth_n = 0.0, 10
     for k, (d, stage, cfg) in enumerate(stages):
@@ -1154,6 +1159,24 @@ def fig_soccer_stages(run_dir: str | Path, out_dir: Path) -> Path | None:
                        f"training: vs pool snapshots ({2 * smooth_n}-iteration mean)")
             labelled.add("pool")
         ### END AI GENERATED
+        ### AI GENERATED (2026-12-05: fouls per game, both teams, and the contact share)
+        if foul_ax is not None and train and "ep_contact_share" in train[0]:
+            for label, keys, color in (
+                    ("fouls between opponents", ("ep_fouls_blue", "ep_fouls_red"), PALETTE[3]),
+                    ("fouls between teammates", ("ep_teammate_fouls_blue", "ep_teammate_fouls_red"),
+                     PALETTE[1]),
+                    ("offsetting fouls", ("ep_offsetting_fouls",), PALETTE[4])):
+                per_game = sum(_nan_col(train, key) for key in keys)
+                foul_ax.plot(x, _episode_weighted_mean(per_game, episodes, smooth_n), color=color,
+                             label=None if label in labelled else label)
+                labelled.add(label)
+            contact_ax.plot(x, _episode_weighted_mean(_nan_col(train, "ep_contact_share"), episodes,
+                                                      smooth_n),
+                            color=MUTED, linestyle="--",
+                            label=None if "contact" in labelled else "share of steps with a blue-red "
+                                                                       "contact (right axis)")
+            labelled.add("contact")
+        ### END AI GENERATED
         team =f"{sh['n_blue']}v{sh['n_red']}"
         red = (sh.get("soccer") or {}).get("red_policy", "chase") if sh["n_red"] else ""
         red = "itself" if red == "learned" else red  # AI GENERATED (2026-12-05: self-play)
@@ -1185,6 +1208,16 @@ def fig_soccer_stages(run_dir: str | Path, out_dir: Path) -> Path | None:
         axes[4].set_ylabel(f"training win rate by start\n(episode-weighted {2 * smooth_n}-iteration "
                            "mean)")
         axes[4].legend(loc="lower left", fontsize=8, ncol=2)
+    ### AI GENERATED (2026-12-05)
+    if foul_ax is not None:
+        foul_ax.set_ylim(0, None)
+        foul_ax.set_ylabel(f"fouls per game, both teams\n({smooth_n}-iteration mean, self-play games)")
+        contact_ax.set_ylim(0, 1.0)
+        contact_ax.set_ylabel("contact share")
+        handles = foul_ax.get_legend_handles_labels()
+        twin = contact_ax.get_legend_handles_labels()
+        foul_ax.legend(handles[0] + twin[0], handles[1] + twin[1], loc="upper right", fontsize=8)
+    ### END AI GENERATED
     if sp_ax is not None:  # AI GENERATED (2026-12-05)
         sp_ax.axhline(0.5, color=INK_2, linestyle="--", linewidth=1)
         sp_ax.set_ylim(0, 1.05)

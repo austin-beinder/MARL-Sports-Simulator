@@ -42,8 +42,8 @@ Usage:
     key).
   - 2026-12-05: The Self-play section (docs/self_play_plan.md): learned red,
     the mirror, the opponent pool, shared training, soccer_1v1.toml's
-    self_play stage, its frozen and scripted_share 0.15 comparisons, the foul
-    plan pointer; layout and commands.
+    self_play stage, its frozen comparison; layout and commands. The Fouls
+    section (docs/foul_plan.md) and its fouls stage.
 -->
 
 # AGENTS.md
@@ -71,7 +71,7 @@ built in the PyBullet env only (`rl.kick_enabled = true`, which needs
 | `marl/reporting/` | `results.py` (reads runs), `plots.py` (figures), `manifest.py` + `record.py` (results records), `regression.py` (the silver regression harness) |
 | `curriculum/` | Curriculum training: `runner.py` (everything) and curriculum TOMLs such as `keepaway_1v1.toml`, `soccer_1v1.toml`, `soccer_self_play_frozen.toml` |
 | `scripts/` | Thin CLI wrappers: `train.py`, `evaluate.py`, `watch.py`, `calibrate.py`, `plot.py`, `freeze.py` (freeze a results record), `regress.py` (regression check), `plot_episode_length.py`, `plot_team_size.py` (ad-hoc team-size figures for a record; see `scripts/README.md`), `queue_runs.py` (a restartable queue of `train.py` jobs, a few at a time) |
-| `configs/` | Experiment configs: `keepaway_1v1.toml` (+ `_pbrs`), `goto_target.toml`, `soccer_1v0.toml`, `soccer_1v1.toml`, `soccer_2v2_self_play.toml`, `claim_ball.toml`, `pass_practice_moving.toml` |
+| `configs/` | Experiment configs: `keepaway_1v1.toml` (+ `_pbrs`), `goto_target.toml`, `soccer_1v0.toml`, `soccer_1v1.toml`, `soccer_2v2_self_play.toml`, `soccer_2v2_fouls.toml`, `claim_ball.toml`, `pass_practice_moving.toml` |
 | `results/` | Frozen, committed results records: the for-score PyBullet results, one `golden_<set>/` per experiment set (`golden_1v1_initial/` = golden v2, keep-away 1v1 survival vs PBRS; `golden_teams_and_goto_ball_warm_starts/`, keep-away 1v1-3v3 with kicking, from scratch vs a goto_target warm start, plus `figures_adhoc/`); `archive/golden_v1/` (the midterm mock results, legacy); `tests/test_golden.py` guards every `golden*/` folder in both places. And `silver/` (the regression record) |
 | `docs/ICD.md` | Env ↔ RL interface control document (DRAFT v0.2) |
 | `docs/*_plan.md` | Design plans, one per PR (e.g. `goal_plan.md`, `soccer_env_plan.md`) |
@@ -221,9 +221,40 @@ Plan and literature: `docs/self_play_plan.md`. Soccer only, PyBullet only, `n_bl
   1M steps, `lr_decay = "linear"`, `eval_every = 20`, `train_start` = two_v_two's kickoff layouts
   plus `mirror_share = 0.5`. `curriculum/soccer_self_play_frozen.toml` is the comparison
   (`mode = "frozen"`, `latest_share = 0`) from the same warm start (`init_from`, that
-  curriculum's `two_v_two` final.pt), and `curriculum/soccer_self_play_scripted15.toml` the
-  same stage with `scripted_share = 0.15` (first runs: `docs/self_play_plan.md` §10).
-- Fouls (sustained contact with an opponent) are planned, not built: `docs/foul_plan.md`. `configs/soccer_2v2_self_play.toml` is the regression case.
+  curriculum's `two_v_two` final.pt); first results in `docs/self_play_plan.md` §10.
+  `configs/soccer_2v2_self_play.toml` is the regression case.
+
+## Fouls
+
+Plan, measurements and decisions: `docs/foul_plan.md`. Soccer self-play only: `[shared.soccer]
+fouls = true` needs `red_policy = "learned"`, and a game against a scripted red (eval.csv's, the
+`scripted_share` training games) calls none.
+
+- The game (`SoccerEnv._update_fouls`): every blue-red pair in contact (and teammates, with
+  `teammate_fouls`) has a timer; a gap of up to `foul_grace` (0.1 s) doesn't end a contact. At
+  `foul_time` (1 s) it's a foul by the harder pusher (its velocity toward the other, averaged over
+  the contact); pushes within `push_margin` (0.2 m/s) are even: the one without the ball fouled,
+  or both if neither has it (offsetting). One player's foul between opponents is a free kick: the
+  fouled player gets the ball where it stands, its opponents within `free_kick_distance` (2 m) are
+  moved out to it. Offsetting and teammate fouls move the two `foul_separation` (1 m) apart.
+  `SoccerEnv._teleport` moves players (slider joints are relative to the body's base).
+- ICD: `foul` events (`kind`, `players`, `charged`, `team`, `free_kick`, `carrier`,
+  `contact_time`; the free kick's `possession_change` comes before it) and every player's
+  `contact_opponents` / `contact_teammates` (seconds) in `s`, only with fouls on.
+- RL: the `goal` base pays a foul as a fraction of a goal to the other side
+  (`rl.reward.foul_value` 0.25, `teammate_foul_value` 0.2, offsetting 0), zero-sum through the
+  mirror; the player at fault also pays `foul_individual` (0.25) on its own row
+  (`RewardModule.individual`, `RolloutBuffer(individual=True)` adds it before GAE).
+  `rl.contact_obs` adds each teammate's and red's contact time (over `foul_time`) to their slots
+  in `o_i`, and each player's two longest contacts to the critic's state; a warm start adds the
+  columns like new features. Logs: `fouls_blue`, `fouls_red`, `teammate_fouls_blue` / `_red`,
+  `offsetting_fouls` (per game) and `contact_share` in train.csv (`ep_`), and `fouls_blue`,
+  `teammate_fouls_blue`, `contact_share` `_vs_start` / `_vs_lag` in eval.csv; the soccer figure's
+  fouls panel plots them.
+- `curriculum/soccer_self_play_fouls.toml`: the self_play stage with fouls, teammate fouls,
+  `contact_obs`, `new_player_init = "random"` and `scripted_share = 0.15`, from two_v_two's final
+  actor like the frozen comparison. `configs/soccer_2v2_fouls.toml` is the regression case (an
+  8 x 5 m field and 0.25 s fouls, so 3 iterations from scratch call every kind).
 
 ## Hard constraints
 
@@ -470,6 +501,7 @@ python curriculum/runner.py curriculum/passing_3v1.toml --seed 0 --start-at 3 --
 python curriculum/runner.py curriculum/soccer_1v1.toml --seed 0    # go_to_target, free_ball, then soccer 1v1, 2v2, self-play
 python curriculum/runner.py curriculum/soccer_1v1.toml --seed 0 --start-at self_play  # self-play from two_v_two
 python curriculum/runner.py curriculum/soccer_self_play_frozen.toml --seed 0  # frozen-opponent comparison
+python curriculum/runner.py curriculum/soccer_self_play_fouls.toml --seed 0   # self-play with fouls
 python scripts/evaluate.py runs/keepaway_1v1_pybullet_seed0
 python scripts/watch.py runs/keepaway_1v1_pybullet_seed0           # newest checkpoint in the GUI
 python scripts/watch.py --baseline flee

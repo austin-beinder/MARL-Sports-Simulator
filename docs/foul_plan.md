@@ -16,7 +16,8 @@ Usage:
 
 # Foul plan: no more scrums
 
-Status: **accepted** (decisions in §9), being built. Soccer self-play only (PyBullet).
+Status: **built** in three PRs (§7; decisions in §9); the first run is training
+(`curriculum/soccer_self_play_fouls.toml`). Soccer self-play only (PyBullet).
 
 ## 0. Summary
 
