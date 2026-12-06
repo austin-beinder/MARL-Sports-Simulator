@@ -160,10 +160,11 @@ configs/*.toml -> marl.common.config.Config
   --red-policy dribble` plays it by hand).
 - `curriculum/soccer_1v1.toml` is the first soccer curriculum. It trains from a fresh network: its
   stages 1-2 are `keepaway_1v1.toml`'s `go_to_target` and `free_ball`, with the same settings
-  (their own base config, `configs/keepaway_1v1.toml`), so soccer starts from a 1v1 keep-away
+  (their own base config, `configs/keepaway_1v1.toml`) but a 400k cap on `free_ball`, so soccer starts from a 1v1 keep-away
   actor that keeps its red columns (a 1v0 empty-net stage first was dropped: 1v1 → 1v0 → 1v1
-  throws red's columns away). The soccer stages have no gates (survival says nothing in soccer),
-  1M steps each:
+  throws red's columns away). The soccer stages have no gates (survival says nothing in soccer):
+  200k steps for `dribbling_red` and `two_v_two` (they were 1M each; the results below are from
+  then), 1M for `self_play`:
   3. `dribbling_red`: 1v1 against the dribbling red. Its first run reached ~85% wins by 200k steps,
      then settled near 70–75%.
   4. `two_v_two`: 2v2, two dribbling reds with blue's speeds: `red_max_speed = 2.0` and

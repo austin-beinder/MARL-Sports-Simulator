@@ -22,7 +22,9 @@
 # ==============================================================================
 # Soccer from a fresh network (see the docstring in runner.py for how stages work). Stages 1-2 are
 # the first two stages of curriculum/keepaway_1v1.toml, with the same settings (their own base
-# config, configs/keepaway_1v1.toml); stages 3-4 are soccer.
+# config, configs/keepaway_1v1.toml) apart from a shorter cap on free_ball; stages 3-4 are soccer.
+# free_ball (400k), dribbling_red and two_v_two (200k each) were cut back from 1.5M, 1M and 1M:
+# they're the road to self-play, not the result.
 #   1. go_to_target: keep-away's warm-up. No red; the ball is a fixed target and the reward is
 #      minus the distance to it. No gate, so it runs its full budget.
 #   2. free_ball:    1v1 keep-away from a loose ball within 1 m of blue, then 2 m, then 3 m each
@@ -85,7 +87,7 @@ base = "goto_target"        # minus the distance to the ball each step
 [[stage]]
 name = "free_ball"
 config = "configs/keepaway_1v1.toml"
-total_steps = 1_500_000     # the cap; it usually ends sooner, when the gate passes at 3 m
+total_steps = 400_000       # the cap (keep-away's: 1.5M); it usually ends sooner, when the gate passes at 3 m
 option = "max_ball_dist"
 levels = [1.0, 2.0, 3.0]    # metres from blue. Further was close to unwinnable: red (1.8 m/s) is
                             # faster than blue carrying the ball (1.5 m/s)
@@ -100,11 +102,11 @@ max_ball_dist = 3.0         # the stage's real task, which eval.csv measures: th
 
 [[stage]]
 name = "dribbling_red"
-total_steps = 1_000_000     # no threshold = no gate: always runs this many steps
+total_steps = 200_000       # no threshold = no gate: always runs this many steps
 
 [[stage]]
 name = "two_v_two"
-total_steps = 1_000_000     # no gate, like stage 1
+total_steps = 200_000       # no gate, like stage 1
 
 [stage.overrides.shared]
 n_blue = 2                  # a teammate for blue (same shared policy)...
