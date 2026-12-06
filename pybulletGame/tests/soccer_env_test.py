@@ -17,7 +17,7 @@
 #   - 2026-12-05: Tests for red_policy = "learned" (red's commands and kicks, blue's speed rules,
 #     the checks on red's actions, reset's red_policy option); tests for fouls (the pusher, even
 #     pushes, the carrier, the free kick, teammates, short contacts, no fouls against a scripted
-#     red). (Austin Beinder)
+#     red, free_kicks = "possession"). (Austin Beinder)
 # ==============================================================================
 """Tests for soccer_env.py (goals end the game, red possession doesn't, the chasing
 and the dribbling red, red_carry_speed_multiplier, time-outs, team sizes, separate
@@ -472,6 +472,25 @@ class TestFouls(SoccerEnvTestCase):
         self.assertIsNotNone(foul)
         self.assertEqual(foul.charged, [self.env.reds[0]])
         self.assertIs(self.env.ball.possession_player, self.env.blues[0])
+
+    def test_possession_free_kicks_only_give_back_a_ball_the_team_had(self):
+        # 2026-12-06 (docs/foul_plan.md §10.1): free_kicks = "possession"
+        self.env.close()
+        self.env = SoccerEnv(dataclasses.replace(self.config, free_kicks="possession"))
+        foul, _ = self.push(blue=(2.0, 0.0))  # the ball loose all along: no free kick
+        blue, red = self.env.blues[0], self.env.reds[0]
+        self.assertEqual(foul.charged, [blue])
+        self.assertEqual(foul.team, Team.BLUE)  # still blue's foul...
+        self.assertIsNone(foul.free_kick)  # ...but nobody gets the ball
+        self.assertIsNone(self.env.ball.possession_player)
+        self.assertGreater(float(np.linalg.norm(blue.position[:2] - red.position[:2])), 1.4)
+        # red on the ball when the contact began: the free kick gives it back, whoever won the
+        # first touch's steal roll (a blue carrier pushing is the one at fault either way)
+        options = {key: value for key, value in self.APART.items() if key != "ball_position"}
+        foul, _ = self.push(blue=(2.0, 0.0), options={**options, "red_ball_holder": 0})
+        self.assertEqual(foul.charged, [self.env.blues[0]])
+        self.assertIs(foul.free_kick, self.env.reds[0])
+        self.assertIs(self.env.ball.possession_player, self.env.reds[0])
 
     def test_short_contacts_are_no_foul(self):
         self.env.reset(seed=0, options=self.APART)

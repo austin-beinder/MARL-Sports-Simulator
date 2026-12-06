@@ -237,7 +237,9 @@ fouls = true` needs `red_policy = "learned"`, and a game against a scripted red 
   the contact); pushes within `push_margin` (0.2 m/s) are even: the one without the ball fouled,
   or both if neither has it (offsetting). One player's foul between opponents is a free kick: the
   fouled player gets the ball where it stands, its opponents within `free_kick_distance` (2 m) are
-  moved out to it. Offsetting and teammate fouls move the two `foul_separation` (1 m) apart.
+  moved out to it. With `free_kicks = "possession"` (default `"always"`) only if the fouled
+  team had the ball when the contact began, or the player at fault holds it; other fouls only move
+  the two apart. Offsetting and teammate fouls move the two `foul_separation` (1 m) apart.
   `SoccerEnv._teleport` moves players (slider joints are relative to the body's base).
 - ICD: `foul` events (`kind`, `players`, `charged`, `team`, `free_kick`, `carrier`,
   `contact_time`; the free kick's `possession_change` comes before it) and every player's
@@ -245,7 +247,8 @@ fouls = true` needs `red_policy = "learned"`, and a game against a scripted red 
 - RL: the `goal` base pays a foul as a fraction of a goal to the other side
   (`rl.reward.foul_value` 0.25, `teammate_foul_value` 0.2, offsetting 0), zero-sum through the
   mirror; the player at fault also pays `foul_individual` (0.25) on its own row
-  (`RewardModule.individual`, `RolloutBuffer(individual=True)` adds it before GAE).
+  (`RewardModule.individual`, `RolloutBuffer(individual=True)` adds it before GAE), and both
+  players of the contact pay `contact_individual` (default 0).
   `rl.contact_obs` adds each teammate's and red's contact time (over `foul_time`) to their slots
   in `o_i`, and each player's two longest contacts to the critic's state; a warm start adds the
   columns like new features. Logs: `fouls_blue`, `fouls_red`, `teammate_fouls_blue` / `_red`,
@@ -254,7 +257,9 @@ fouls = true` needs `red_policy = "learned"`, and a game against a scripted red 
   fouls panel plots them.
 - `curriculum/soccer_self_play_fouls.toml`: the self_play stage with fouls, teammate fouls,
   `contact_obs`, `new_player_init = "random"` and `scripted_share = 0.15`, from two_v_two's final
-  actor like the frozen comparison. `configs/soccer_2v2_fouls.toml` is the regression case (an
+  actor like the frozen comparison. Since its first run (`docs/foul_plan.md` §10: being fouled paid
+  ~0.6 of a goal, and contact rose) it has `free_kicks = "possession"` and `contact_individual =
+  0.25`. `configs/soccer_2v2_fouls.toml` is the regression case (an
   8 x 5 m field and 0.25 s fouls, so 3 iterations from scratch call every kind).
 
 ## Hard constraints

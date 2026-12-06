@@ -60,7 +60,8 @@
 #   - 2026-12-05: PassMemory ignores a red's kick (soccer self-play: a learned
 #     red kicks too): it is no blue's kick in play and no pass. Fouls
 #     (docs/foul_plan.md): the goal reward prices them, RewardModule.individual
-#     charges the fouling player, and PassMemory counts them. (Austin Beinder)
+#     charges the fouling player (and, with contact_individual, both players of
+#     the contact), and PassMemory counts them. (Austin Beinder)
 # ==============================================================================
 """RL-side reward module (design #14, #15). The env never computes rewards.
 
@@ -869,14 +870,19 @@ class RewardModule:
     ### AI GENERATED (2026-12-05: soccer fouls, docs/foul_plan.md §4.2)
     def individual(self, info: dict, n_blue: int) -> np.ndarray:
         """Each blue's own extra reward this step, already in the learner's units (like ``total``):
-        minus rl.reward.foul_individual for every foul it is charged with. Not part of the team
-        reward: the buffer adds it to that blue's row only."""
+        minus rl.reward.foul_individual for every foul it is charged with, and (2026-12-06) minus
+        rl.reward.contact_individual for every foul whose contact it was in, charged or not. Not
+        part of the team reward: the buffer adds it to that blue's row only."""
+        rw = self._cfg.rl.reward
         out = np.zeros(n_blue)
         for event in info["events"]:
             if event["type"] == "foul":
                 for team, i in event["charged"]:
                     if team == "blue":
-                        out[i] -= self._cfg.rl.reward.foul_individual
+                        out[i] -= rw.foul_individual
+                for team, i in event["players"]:
+                    if team == "blue":
+                        out[i] -= rw.contact_individual
         return out
     ### END AI GENERATED
 

@@ -56,7 +56,9 @@
 #     shared.start.mirror_share. (Austin Beinder)
 #   - 2026-12-05: The [rl.self_play] table (the opponent pool, plan §4.4) and
 #     its checks; soccer fouls (docs/foul_plan.md): the [shared.soccer] foul
-#     keys, rl.contact_obs and the rl.reward foul values. (Austin Beinder)
+#     keys, rl.contact_obs and the rl.reward foul values; then
+#     shared.soccer.free_kicks and rl.reward.contact_individual (plan §10.1).
+#     (Austin Beinder)
 # ==============================================================================
 """Configuration schema, TOML loading and validation.
 
@@ -100,6 +102,7 @@ OPTIONS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "new_player_init": (frozenset({"zero", "random"}), frozenset()),  # AI GENERATED (2026-11-12)
     # AI GENERATED (2026-11-23: soccer; "learned" 2026-12-05: self-play)
     "red_policy": (frozenset({"chase", "dribble", "learned"}), frozenset()),
+    "free_kicks": (frozenset({"always", "possession"}), frozenset()),  # AI GENERATED (2026-12-06)
     "lr_decay": (frozenset({"none", "linear"}), frozenset()),  # AI GENERATED (2026-11-24)
     # AI GENERATED (2026-12-05): rl.self_play.mode (docs/self_play_plan.md §4.4)
     "self_play_mode": (frozenset({"off", "frozen", "shared"}), frozenset()),
@@ -222,6 +225,10 @@ class SoccerShared:
     push_margin: float = 0.2  # m/s: pushes this close are even
     free_kick_distance: float = 2.0  # m: the fouled player's opponents are moved out to this
     foul_separation: float = 1.0  # m: offsetting and teammate fouls move the two this far apart
+    # 2026-12-06 (docs/foul_plan.md §10.1): which one-player fouls between opponents are free
+    # kicks: "always", or "possession": only if the fouled player's team had the ball when the
+    # contact began, or the fouler holds it (the others move the two apart)
+    free_kicks: str = "always"
     ### END AI GENERATED
 ### END AI GENERATED
 
@@ -289,6 +296,9 @@ class RewardConfig:
     teammate_foul_value: float = 0.2  # ...of two teammates fouling each other
     # charged to the fouling player alone, in goals, on top of the team's price
     foul_individual: float = 0.25
+    # 2026-12-06: charged to both players of every called foul's contact, in goals (on top of
+    # foul_individual for the one at fault), so the player leaned on pays for lingering too
+    contact_individual: float = 0.0
     ### END AI GENERATED
 
 
@@ -630,6 +640,7 @@ def _validate_shared(s: SharedConfig) -> None:
     _require(so.free_kick_distance > 2 * s.player_radius,
              "shared.soccer.free_kick_distance must exceed the player diameter")
     _require(so.foul_separation > 0, "shared.soccer.foul_separation must be > 0")
+    _check_option("free_kicks", so.free_kicks)  # 2026-12-06
     ### END AI GENERATED
 
 
@@ -694,7 +705,7 @@ def _validate_rl(cfg: Config) -> None:
     _validate_self_play(cfg)  # AI GENERATED (2026-12-05)
     ### AI GENERATED (2026-12-05: fouls)
     _require(not rl.contact_obs or s.soccer.fouls, "rl.contact_obs needs shared.soccer.fouls")
-    for name in ("foul_value", "teammate_foul_value", "foul_individual"):
+    for name in ("foul_value", "teammate_foul_value", "foul_individual", "contact_individual"):
         _require(getattr(rw, name) >= 0, f"rl.reward.{name} must be >= 0")
     ### END AI GENERATED
 

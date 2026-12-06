@@ -14,7 +14,7 @@
 #   - 2026-12-05: red_policy "learned" (self-play, docs/self_play_plan.md §4.1):
 #     actions["red"] drive red, and reset's "red_policy" option sets one
 #     episode's red policy. Fouls (docs/foul_plan.md): the game's foul settings,
-#     foul events and each player's contact times in s. (Austin Beinder)
+#     foul events and each player's contact times in s; free_kicks. (Austin Beinder)
 # ==============================================================================
 ### AI GENERATED
 """ICD adapter around the PyBullet soccer game (``pybulletGame.SoccerEnv``).
@@ -125,6 +125,7 @@ class PyBulletSoccerEnv(PyBulletEnv):
                 push_margin=cfg.soccer.push_margin,
                 free_kick_distance=cfg.soccer.free_kick_distance,
                 foul_separation=cfg.soccer.foul_separation,
+                free_kicks=cfg.soccer.free_kicks,  # 2026-12-06
             ),
             render_mode=render_mode,
         )

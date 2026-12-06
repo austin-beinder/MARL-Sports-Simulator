@@ -11,14 +11,16 @@ Usage:
     the student's; the decisions in §9 are left to the student.
   - 2026-12-05: Recorded the decisions (§9), measured teammate contacts (§1), added teammate
     fouls, and brought the rules in line with what was built (the carrier pushing harder is
-    the one at fault, §3), and the first run's results and who gains from a foul (§10).
+    the one at fault, §3), the first run's results and who gains from a foul (§10), and
+    the fix chosen from them (§10.2).
 -->
 
 # Foul plan: no more scrums
 
 Status: **built** in three PRs (§7; decisions in §9). The first run
 (`curriculum/soccer_self_play_fouls.toml`, §10) played better against the scripted red, but the
-scrums didn't go away: fouls and contact went up as it trained. Soccer self-play only (PyBullet).
+scrums didn't go away: fouls and contact went up as it trained, because being fouled paid
+(§10.1). The second run has the fix (§10.2). Soccer self-play only (PyBullet).
 
 ## 0. Summary
 
@@ -252,6 +254,9 @@ kick to the opponents for two blues bumping would be out of all proportion.
    slightly smaller one (§7a).
 7. **The carrier:** a carrier who pushes harder by `push_margin` is the one at fault (§3 rule 1),
    kept after building showed carriers driving into defenders for free kicks.
+8. **After the first run** (2026-12-06): option (b) of §10.1, free kicks only to give back a ball
+   plus a charge to both players in the contact (§10.2). The fouling team is to be punished and
+   the other team rewarded, but not so much that drawing fouls pays.
 
 ## 10. First run (seed 0, 2026-12-05)
 
@@ -341,3 +346,20 @@ reward to the team that draws the foul, mostly the free kick's possession. Optio
   too.
 - **(c)** A bigger `foul_individual`: makes pushing cost more, but doesn't touch the reward for
   drawing the foul, which is the part that grew the contact.
+
+### 10.2 The fix (option (b), 2026-12-06)
+
+- **`[shared.soccer] free_kicks = "possession"`** (default `"always"`, the first run's rule): a
+  one-player foul between opponents is a free kick only if the fouled player's team had the ball
+  when the contact began (the push took it, so it goes back), or the player at fault holds the ball
+  (a carrier charging a defender loses it, as before; without this a carrier could buy a metre of
+  room for the price of a foul). Every other foul moves the two `foul_separation` apart, like
+  offsetting fouls, and the ball stays where it is. Of the first run's fouls, about 85% (the loose-
+  ball and fouler's-ball ones, less the carriers') stop being free kicks.
+- **`rl.reward.contact_individual = 0.25`** (default 0): both players of a called foul's contact pay
+  a quarter goal on their own rows, at fault or not; the one at fault still pays
+  `foul_individual` on top. So the player leaned on gains nothing by lingering (its team's
+  quarter goal is matched by its own charge) while the pusher pays 0.5 and its team 0.25. It
+  applies to teammate and offsetting fouls too: every contact that reaches 1 s costs both.
+- Same stage otherwise (`curriculum/soccer_self_play_fouls.toml`, same warm start, 1M steps). The
+  first run is kept in `runs/curriculum_soccer_self_play_fouls_pybullet_seed0_v1/`.

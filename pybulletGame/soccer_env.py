@@ -20,7 +20,8 @@
 #     and kicks, and a learned red moves under blue's speed rules. reset's "red_policy" option sets
 #     the policy for one game. Fouls (docs/foul_plan.md), in games with a learned red: contact
 #     timers per pair of players, the fault rule, the free kick and the separation, info["fouls"]
-#     and contact_times(). Decisions by Austin Beinder.
+#     and contact_times(); free_kicks = "possession" gives a free kick only to a team that had
+#     the ball when the contact began (or against a carrier). Decisions by Austin Beinder.
 # ==============================================================================
 """The "gym" layer for soccer. Like keep_away_env.KeepAwayEnv, it owns its own pybullet simulation
 and is the only thing the RL code needs to talk to:
@@ -56,7 +57,9 @@ Rules of soccer (this version):
   contact). If their pushes are within push_margin m/s of each other, the one without the ball
   fouled, or both if neither has it (offsetting fouls). A foul by one player is a free kick:
   the fouled player gets the ball where it stands, and every opponent within free_kick_distance of
-  it is moved straight out to that distance. Offsetting fouls only move the two apart
+  it is moved straight out to that distance. With config.free_kicks = "possession" (2026-12-06)
+  only if the fouled player's team had the ball when the contact began, or the fouler holds it;
+  otherwise the two are only moved apart. Offsetting fouls only move the two apart
   (foul_separation). With config.teammate_fouls, two teammates in contact that long foul too (the
   harder pusher, or both), and are moved apart. info["fouls"] lists the step's fouls (Foul).
 """
@@ -138,19 +141,24 @@ class SoccerConfig:
     push_margin: float = 0.2  # m/s: pushes this close are even (both players fouled)
     free_kick_distance: float = 2.0  # m: opponents of the fouled player are moved out to this
     foul_separation: float = 1.0  # m: offsetting fouls and teammate fouls move the two this far apart
+    # 2026-12-06 (docs/foul_plan.md §10.1): which one-player fouls between opponents are free kicks.
+    # "always"; "possession": only if the fouled player's team had the ball when the contact
+    # began, or the fouler holds the ball. The others move the two apart, like offsetting fouls.
+    free_kicks: str = "always"
 
 
 @dataclass
 class Contact:
     """Two players touching (2026-12-05): since physics step `start`, last touching at `last`;
     `push_a` / `push_b` sum each player's velocity toward the other over the `ticks` touching
-    steps."""
+    steps. `ball_team`: the team holding the ball when it began (2026-12-06)."""
 
     start: int
     last: int
     push_a: float = 0.0
     push_b: float = 0.0
     ticks: int = 0
+    ball_team: Team = Team.NONE
 
 
 @dataclass
@@ -470,7 +478,10 @@ class SoccerEnv:
         for a, b in touching:
             c = self.contacts.get((a, b))
             if c is None:
-                c = self.contacts[(a, b)] = Contact(start=self.game_steps, last=self.game_steps)
+                holder = self.ball.possession_player
+                c = self.contacts[(a, b)] = Contact(
+                    start=self.game_steps, last=self.game_steps,
+                    ball_team=Team.NONE if holder is None else holder.team)
             c.last = self.game_steps
             gap = np.asarray(b.position[:2]) - np.asarray(a.position[:2])
             dist = float(np.linalg.norm(gap))
@@ -512,10 +523,13 @@ class SoccerEnv:
                     team=a.team if teammates else (charged[0].team if len(charged) == 1 else Team.NONE),
                     carrier=holder in pair and holder not in charged,
                     contact_time=(self.game_steps - contact.start + 1) * self.time_step)
-        if teammates or len(charged) == 2:
+        victim = None if teammates or len(charged) == 2 else (b if charged[0] is a else a)
+        if victim is not None and cfg.free_kicks == "possession":  # 2026-12-06
+            if contact.ball_team != victim.team and holder is not charged[0]:
+                victim = None  # a loose ball or the fouler's: no free kick
+        if victim is None:
             foul.moved = self._separate(a, b)
         else:
-            victim = b if charged[0] is a else a
             foul.free_kick = victim
             foul.moved = self._free_kick(victim)
         return foul

@@ -40,7 +40,8 @@
 #     stages (same configs) instead of init_from.
 #   - 2026-12-05: soccer_1v1.toml's self_play stage, the frozen comparison
 #     curriculum (docs/self_play_plan.md) and the fouls stage (docs/foul_plan.md);
-#     soccer_1v1.toml's shorter caps on free_ball, dribbling_red and two_v_two.
+#     soccer_1v1.toml's shorter caps on free_ball, dribbling_red and two_v_two; the fouls
+#     stage's free_kicks and contact_individual.
 # ==============================================================================
 """Tests for curriculum training (curriculum/runner.py and train()'s hooks).
 
@@ -825,14 +826,17 @@ def test_the_fouls_stage_is_self_play_with_fouls_and_more_scripted_games():
         ROOT / "curriculum" / "soccer_self_play_frozen.toml").init_from
     so = fouls_cfg.shared.soccer
     assert so.fouls and so.teammate_fouls and so.foul_time == 1.0
+    assert so.free_kicks == "possession"  # 2026-12-06
     assert fouls_cfg.rl.contact_obs and fouls_cfg.rl.new_player_init == "random"
     assert fouls_cfg.rl.self_play.scripted_share == 0.15
+    assert fouls_cfg.rl.reward.contact_individual == 0.25  # 2026-12-06
     # the self_play stage apart from those
     assert (config_to_dict(replace(
         fouls_cfg,
         shared=replace(fouls_cfg.shared, soccer=shared_cfg.shared.soccer),
         rl=replace(fouls_cfg.rl, contact_obs=False, new_player_init="zero",
-                   self_play=shared_cfg.rl.self_play)))
+                   self_play=shared_cfg.rl.self_play,
+                   reward=replace(fouls_cfg.rl.reward, contact_individual=0.0))))
             == config_to_dict(shared_cfg))
     assert c.stages[-1].train_start == fouls.stages[0].train_start
 ### END AI GENERATED

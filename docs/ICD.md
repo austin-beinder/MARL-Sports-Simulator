@@ -58,7 +58,8 @@ Usage:
     optional actions["red"] for soccer.red_policy = "learned", red kick events,
     the red_policy and mirror_share reset options, and info["mirrored"].
     Fouls (docs/foul_plan.md): each player's contact times in s, foul events,
-    the [shared.soccer] foul keys. Decisions by Austin Beinder.
+    the [shared.soccer] foul keys, then soccer.free_kicks. Decisions by Austin
+    Beinder.
 -->
 
 # Gym ↔ RL Layer Interface Control Document (ICD)
@@ -309,9 +310,12 @@ averaged over the contact), or when the pushes are within `soccer.push_margin` t
 ball, or both if neither has it. `team` concedes the foul (None for offsetting fouls between
 opponents). One opponent's foul is a free kick: the fouled player (`free_kick`) gets the ball where
 it stands, which is a `possession_change` event before the foul, and its opponents within
-`soccer.free_kick_distance` are moved out to that distance. Offsetting and teammate fouls move the
-two players `soccer.foul_separation` apart. `carrier`: the fouled player held the ball. The RL side
-prices fouls (`rl.reward.foul_value`, `teammate_foul_value`, `foul_individual`).
+`soccer.free_kick_distance` are moved out to that distance. With `soccer.free_kicks =
+"possession"` (2026-12-06) only if the fouled player's team had the ball when the contact began, or
+the player at fault holds it; otherwise `free_kick` is None and the two are moved apart. Offsetting
+and teammate fouls move the two players `soccer.foul_separation` apart. `carrier`: the fouled player held the ball. The RL side
+prices fouls (`rl.reward.foul_value`, `teammate_foul_value`, `foul_individual`,
+`contact_individual`).
 
 At `reset`, `events` is empty and `kick_applied` is all False. The episode length (the evaluation
 metric) is `s["step"]` at episode end, in control steps. A soccer reset that drew a kickoff layout
@@ -429,6 +433,7 @@ teammate's call. Both sides validate the config **at load**.
 | `soccer.fouls`, `soccer.teammate_fouls` | false, false | soccer self-play only (2026-12-05): call fouls (§9) between opponents, and between teammates |
 | `soccer.foul_time`, `soccer.foul_grace`, `soccer.push_margin` | 1.0 s, 0.1 s, 0.2 m/s | the contact a foul takes, the gap that doesn't end a contact, and how close two pushes are to count as even |
 | `soccer.free_kick_distance`, `soccer.foul_separation` | 2.0 m, 1.0 m | how far a free kick moves the fouled player's opponents out, and how far apart offsetting and teammate fouls move the two |
+| `soccer.free_kicks` | `always` | which one-player fouls between opponents are free kicks (2026-12-06): `always`, or `possession` (the fouled team had the ball when the contact began, or the player at fault holds it) |
 
 **Calibration:** before training, the RL side tunes `red_max_speed` (and `carry_speed_factor` if needed) so
 that a scripted "flee" policy survives roughly 30–70% of `max_episode_steps`. If red is always faster

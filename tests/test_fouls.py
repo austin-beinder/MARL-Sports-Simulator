@@ -8,7 +8,8 @@
 #     through the ICD: the config checks, the foul event, the free kick's
 #     possession change and the contact times in s; then the RL side: parsing,
 #     rl.contact_obs, the warm start, the mirror, the foul prices, the per-player
-#     charge in the buffer and a short training run with the figure's panel.
+#     charge in the buffer and a short training run with the figure's panel;
+#     free_kicks = "possession" and rl.reward.contact_individual.
 # ==============================================================================
 """Tests for soccer fouls (docs/foul_plan.md). The env side of the ICD: ``shared.soccer.fouls`` and
 its checks, the ``foul`` event, the free kick's possession change, and each player's contact
@@ -90,6 +91,21 @@ def test_a_push_is_a_foul_event_and_a_free_kick(foul_env):
     assert {"type": "possession_change", "from": None, "to": ("red", 0)} in info["events"]
     assert s["red"][0]["has_possession"]
     assert s["blue"][0]["contact_opponents"] == [0.0]  # the restart ended the contact
+
+
+def test_possession_free_kicks_leave_a_loose_ball_loose():
+    # 2026-12-06 (docs/foul_plan.md §10.1): the ball was loose when the contact began
+    env = make_env(soccer(shared={"soccer": {**FOULS, "free_kicks": "possession"}}))
+    try:
+        s, info, fouls = push(env)
+    finally:
+        env.close()
+    assert fouls[0]["charged"] == [("blue", 0)] and fouls[0]["team"] == "blue"
+    assert fouls[0]["free_kick"] is None
+    assert not any(e["type"] == "possession_change" for e in info["events"])
+    assert not s["red"][0]["has_possession"]
+    with pytest.raises(ValueError, match="free_kicks"):
+        soccer(shared={"soccer": {**FOULS, "free_kicks": "sometimes"}})
 
 
 def test_contact_times_count_up_in_s(foul_env):
@@ -255,6 +271,11 @@ def test_a_foul_is_a_fraction_of_a_goal_for_the_other_side():
     np.testing.assert_allclose(rf.individual({"events": [FOUL]}, 2), [0.0, -0.25])
     np.testing.assert_allclose(rf.individual({"events": [OFFSETTING]}, 2), [0.0, -0.25])
     np.testing.assert_allclose(rf.individual(red_info, 2), [0.0, 0.0])  # red 0 wasn't charged
+    # 2026-12-06: contact_individual charges both players of the contact, at fault or not
+    rf = RewardModule(fouls_cfg(rl={"reward": {"base": "goal", "contact_individual": 0.1}}))
+    np.testing.assert_allclose(rf.individual({"events": [FOUL]}, 2), [0.0, -0.35])
+    np.testing.assert_allclose(rf.individual(red_info, 2), [-0.1, 0.0])  # red 0, blue 0 in its view
+    np.testing.assert_allclose(rf.individual({"events": [OFFSETTING]}, 2), [0.0, -0.35])
 
 
 def filled_buffer(individual, charge):

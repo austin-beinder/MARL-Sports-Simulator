@@ -7,7 +7,8 @@
 #   - 2026-12-05: Created this file: the regression suite's foul case, the
 #     self-play case (configs/soccer_2v2_self_play.toml) with fouls on
 #     (docs/foul_plan.md), the foul time short enough for the suite's 3
-#     iterations to call every kind.
+#     iterations to call every kind. Then free_kicks = "possession" and
+#     contact_individual (docs/foul_plan.md §10.1), as the fouls stage has them.
 # ==============================================================================
 # Soccer 2v2 self-play with fouls: configs/soccer_2v2_self_play.toml, plus fouls between opponents
 # and between teammates, the contact-time observation, and the foul prices. foul_time is 0.25 s,
@@ -27,6 +28,7 @@ red_carry_speed_factor = 0.75
 fouls = true            # fouls in self-play games (none against the scripted red)
 teammate_fouls = true
 foul_time = 0.25        # s; the stages use 1 s
+free_kicks = "possession"  # a free kick only gives back a ball the fouled team had
 
 [shared.start]
 mirror_share = 0.5  # half the starts rotated 180 deg with the teams swapped (no kickoff layouts:
@@ -52,6 +54,7 @@ base = "goal"
 foul_value = 0.25        # the defaults, spelled out
 teammate_foul_value = 0.2
 foul_individual = 0.25
+contact_individual = 0.25  # both players of a called foul's contact
 shaping = [
     { name = "pbrs_ball_to_goal", enabled = true, coef = 20.0 },
     { name = "pbrs_ball_acquisition", enabled = true, coef = 2.0 },
