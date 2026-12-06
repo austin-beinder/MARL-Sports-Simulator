@@ -12,7 +12,7 @@ Usage:
   - 2026-12-05: Recorded the decisions (§9), measured teammate contacts (§1), added teammate
     fouls, and brought the rules in line with what was built (the carrier pushing harder is
     the one at fault, §3), the first run's results and who gains from a foul (§10), and
-    the fix chosen from them (§10.2).
+    the fix chosen from them (§10.2), and the second run's results (§10.3).
 -->
 
 # Foul plan: no more scrums
@@ -20,7 +20,8 @@ Usage:
 Status: **built** in three PRs (§7; decisions in §9). The first run
 (`curriculum/soccer_self_play_fouls.toml`, §10) played better against the scripted red, but the
 scrums didn't go away: fouls and contact went up as it trained, because being fouled paid
-(§10.1). The second run has the fix (§10.2). Soccer self-play only (PyBullet).
+(§10.1). The second run has the fix (§10.2): half the fouls and contact, but its blues stopped
+tackling and it lost to the scripted red far more often (§10.3). Soccer self-play only (PyBullet).
 
 ## 0. Summary
 
@@ -363,3 +364,43 @@ reward to the team that draws the foul, mostly the free kick's possession. Optio
   applies to teammate and offsetting fouls too: every contact that reaches 1 s costs both.
 - Same stage otherwise (`curriculum/soccer_self_play_fouls.toml`, same warm start, 1M steps). The
   first run is kept in `runs/curriculum_soccer_self_play_fouls_pybullet_seed0_v1/`.
+
+### 10.3 Second run: fewer scrums, but the blues stopped tackling (2026-12-06)
+
+The same stage with §10.2's rules, seed 0, 1M steps (`runs/curriculum_soccer_self_play_fouls_pybullet_seed0/`).
+Last third of each run (iterations 340-488: 9 evals of 50 games each; training rows for fouls and contact):
+
+| Run | vs scripted red W / L | vs start W / L | vs lag W | Opponent fouls / min | Teammate fouls / min | Blue-red contact (training) | Contact, head-to-head |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| self_play, shared, no fouls | 0.61 / 0.25 | 0.71 / 0.29 | 0.49 | - | - | - | - |
+| frozen opponents, no fouls | 0.69 / 0.29 | 0.69 / 0.30 | 0.53 | - | - | - | - |
+| fouls, first run (§10) | **0.76 / 0.22** | 0.62 / 0.38 | 0.50 | 6.0 | 4.2 | 32% | 15% |
+| fouls, second run | 0.53 / 0.46 | 0.48 / 0.51 | 0.46 | **2.8** | **2.3** | **17%** | **10%** |
+
+All runs start at 68-72% wins against the scripted red (the same two_v_two actor). The rules worked
+as meant: opponent fouls fell to about half and stayed there (2.2 a minute in the first quarter, 1.3,
+2.4, 2.8 in the last), teammate fouls fell from 6.3 to 2.1 a minute, and contact stopped growing.
+But the team got worse: against the scripted red it slid to 42-52% wins by about 300k steps and
+recovered only to 52-62%, and it never beat its own starting actor (48% at the end).
+
+Why: 150 games of each final actor against the scripted (dribbling) red, normal starts:
+
+| Actor | W / L | Steps red holds the ball | Blue steals a game | While red holds: nearest blue (median) | ... within 0.7 m |
+| --- | --- | --- | --- | --- | --- |
+| two_v_two (the start) | 0.75 / 0.24 | 30% | 4.1 | 0.64 m | 54% |
+| fouls, first run | 0.77 / 0.21 | 30% | 4.1 | 0.59 m | 60% |
+| frozen opponents | 0.79 / 0.19 | 36% | 4.1 | 0.51 m | 67% |
+| fouls, second run | 0.58 / 0.39 | 38% | **2.5** | **1.00 m** | **39%** |
+
+The second run's blues stand a metre off the red carrier and win the ball back about half as often
+as every other actor. The scripted red never fouls, so nothing in these games costs a contact: the
+blues have learned in self-play to stay out of contact with a carrier. That is what
+`contact_individual` pays for. A tackle is a contact with the carrier, and if it lasts a second the
+tackler pays the quarter goal even when it isn't at fault. `free_kicks = "possession"` doesn't make
+tackling riskier: a tackler who takes the ball and is then pushed off it for a second gets no free
+kick under either rule, and one who keeps pushing the carrier it robbed gives the ball back under
+both.
+
+Next (not yet run): option (a) alone, `free_kicks = "possession"` with `contact_individual = 0`,
+which keeps drawing a foul from paying a free kick on a loose ball but doesn't charge a tackle; or
+a smaller charge (0.1).
