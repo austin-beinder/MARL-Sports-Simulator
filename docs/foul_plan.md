@@ -11,13 +11,14 @@ Usage:
     the student's; the decisions in §9 are left to the student.
   - 2026-12-05: Recorded the decisions (§9), measured teammate contacts (§1), added teammate
     fouls, and brought the rules in line with what was built (the carrier pushing harder is
-    the one at fault, §3).
+    the one at fault, §3), and the first run's results (§10).
 -->
 
 # Foul plan: no more scrums
 
-Status: **built** in three PRs (§7; decisions in §9); the first run is training
-(`curriculum/soccer_self_play_fouls.toml`). Soccer self-play only (PyBullet).
+Status: **built** in three PRs (§7; decisions in §9). The first run
+(`curriculum/soccer_self_play_fouls.toml`, §10) played better against the scripted red, but the
+scrums didn't go away: fouls and contact went up as it trained. Soccer self-play only (PyBullet).
 
 ## 0. Summary
 
@@ -249,3 +250,54 @@ kick to the opponents for two blues bumping would be out of all proportion.
    the earlier stages, and §6's options are moot.
 6. **Teammates** (Austin's addition): extended contact between teammates is a foul too, a
    slightly smaller one (§7a).
+7. **The carrier:** a carrier who pushes harder by `push_margin` is the one at fault (§3 rule 1),
+   kept after building showed carriers driving into defenders for free kicks.
+
+## 10. First run (seed 0, 2026-12-05)
+
+`curriculum/soccer_self_play_fouls.toml`: 1M steps from `two_v_two`'s final actor and critic,
+like the two runs of `docs/self_play_plan.md` §10. Each eval point is 50 stochastic games, so a
+single point is good to about ±7 points; the table averages the last third (9 points, about
+670k-1M steps).
+
+| Run | vs the scripted red: win / loss / draw | vs the stage's start | Eval game length |
+| --- | --- | --- | --- |
+| `self_play` (shared, no fouls, 5% scripted) | 61% / 25% / 14% | 71% | 13.2 s |
+| `self_play_frozen` (frozen, no fouls) | 69% / 29% / 2% | 69% | 9.4 s |
+| `self_play_fouls` (shared, fouls, 15% scripted) | **76% / 22% / 3%** | 62% | 10.3 s |
+
+(The starting actor: 68-72% / 26-28% / 2-4% against the scripted red.) The final stochastic eval
+was 84% / 16% / 0%, 68% against the start; the deterministic one 60% / 40% / 0%.
+
+Fouls in the training games against itself (both teams, per game; a game is 9-11 s):
+
+| Iterations | Between opponents | Per minute | Between teammates | Per minute | Offsetting | Blue-red contact share |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1-97 | 0.68 | 4.4 | 0.81 | 5.2 | 0.03 | 19% |
+| 195-291 | 0.88 | 5.5 | 0.62 | 3.9 | 0.04 | 24% |
+| 389-485 | 1.10 | 6.0 | 0.78 | 4.2 | 0.06 | 33% |
+
+What this says:
+
+- **Against the scripted red it's the best self-play run yet**, and draws stayed low (the shared
+  run's rose to 14% as its games got longer). But it also had three times the scripted games
+  (decision in `docs/self_play_plan.md` §10), and the run that would have separated the two
+  (`soccer_self_play_scripted15.toml`) was stopped for this one. So the gain can't be put down
+  to the fouls yet.
+- **The fouls didn't break up the scrums.** Fouls between opponents rose by half per minute and
+  blue-red contact went from 19% to 33% of steps; only teammate fouls fell (5.2 to 4.2 a
+  minute). The actors see their contact clocks (`rl.contact_obs`), so it isn't that they can't
+  tell.
+- **A likely reason: being fouled pays.** Most long contacts have no carrier in them (§1), and
+  every one-player foul between opponents is a free kick: the fouled player's team gains a
+  quarter goal *and* the ball with 2 m of room. Standing in the way and getting pushed is then
+  a good move, and both teams are the same policy, so they learn to do both. The fouler's
+  charge (0.25 + 0.25) is small next to possession.
+- **Against its start it gained less** (62% against 69-71%), but these head-to-head games call
+  fouls and the others' don't, so the numbers don't compare directly.
+
+Next, before changing anything: play the final actor against itself and log each foul's
+charged player, whether either had the ball, and what followed the free kick (a goal within a
+few seconds?). If being fouled is what pays, the cheapest change is no free kick when neither
+player had the ball (separate them, as for offsetting fouls); after that, a bigger
+`foul_individual`.
