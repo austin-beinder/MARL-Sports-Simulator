@@ -11,7 +11,7 @@ Usage:
     the student's; the decisions in §9 are left to the student.
   - 2026-12-05: Recorded the decisions (§9), measured teammate contacts (§1), added teammate
     fouls, and brought the rules in line with what was built (the carrier pushing harder is
-    the one at fault, §3), and the first run's results (§10).
+    the one at fault, §3), and the first run's results and who gains from a foul (§10).
 -->
 
 # Foul plan: no more scrums
@@ -296,8 +296,48 @@ What this says:
 - **Against its start it gained less** (62% against 69-71%), but these head-to-head games call
   fouls and the others' don't, so the numbers don't compare directly.
 
-Next, before changing anything: play the final actor against itself and log each foul's
-charged player, whether either had the ball, and what followed the free kick (a goal within a
-few seconds?). If being fouled is what pays, the cheapest change is no free kick when neither
-player had the ball (separate them, as for offsetting fouls); after that, a bigger
-`foul_individual`.
+### 10.1 Who gains from a foul (2026-12-06)
+
+1000 games of the final actor against itself (stochastic, half the starts mirrored, fouls on):
+656 one-player fouls between opponents (0.66 a game), 30 offsetting, 445 between teammates.
+Each opponent foul's worth to the fouled player's team is measured by who scores the next goal
+(+1 if it does, -1 if the fouler's team does, 0 for none): after the foul, against what the same
+situation (who had the ball, which third it was in) is usually worth when the contact began,
+from every step of the 1000 games.
+
+| Ball when the contact began | Fouls | Fouled team scores next | Next-goal worth to it: after the foul | Usual | Gain |
+| --- | --- | --- | --- | --- | --- |
+| loose | 428 (65%) | 62% | +0.26 | -0.12 | **+0.38** |
+| the fouler's team | 137 (21%) | 59% | +0.20 | -0.14 | **+0.35** |
+| the fouled player's team | 91 (14%) | 65% | +0.34 | +0.18 | +0.16 |
+| all | 656 | 62% | +0.26 | -0.08 | **+0.34** |
+
+By where it happened, with the ball loose or the fouler's: 40% of all fouls are in the
+**fouler's attacking third** (the fouled team's worth goes from -0.44 to +0.02), 31% in the
+middle (+0.29), 15% in the fouler's own third (+0.34; the fouled team then scores within 3 s
+73% of the time).
+
+So:
+
+- **Fouling doesn't pay.** The fouling team loses about a third of a goal of position from the
+  free kick on top of the quarter goal it pays, and the fouler another quarter. The one case
+  where a foul could pay, stopping a carrier near your own goal (a "professional foul"), is 11
+  fouls of 656, and even there the position saved (0.14) is less than the quarter goal.
+- **Being fouled pays a lot:** about 0.6 of a goal to the fouled team (0.25 + 0.34), most of it
+  from the free kick handing over a ball nobody had (65% of fouls start with it loose). The
+  commonest foul is an attacker pushing a defender near the defender's goal: the defender who
+  holds still is never the harder pusher, so standing in the way of a scrum and getting pushed
+  is a good move. Both teams are the same actor, so it learns to stand in the way and to push,
+  and contact goes up (19% to 33% of steps).
+
+The fouler is punished and the other team rewarded, as intended; the trouble is the size of the
+reward to the team that draws the foul, mostly the free kick's possession. Options:
+
+- **(a)** A free kick only when the fouled player's team had the ball when the contact began (the
+  foul took it away, so give it back); otherwise separate the two, as for offsetting fouls. The
+  fouled team still gets the quarter goal, but a loose-ball scrum no longer hands it the ball.
+- **(b)** (a), plus a small individual charge to *both* players in a contact that reaches
+  `foul_time` (the fouler still pays more), so lingering in contact costs the player leaned on
+  too.
+- **(c)** A bigger `foul_individual`: makes pushing cost more, but doesn't touch the reward for
+  drawing the foul, which is the part that grew the contact.
