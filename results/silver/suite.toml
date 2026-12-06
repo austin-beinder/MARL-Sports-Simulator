@@ -15,7 +15,8 @@
 #   - 2026-11-28: Added soccer_2v2_kickoff (PyBullet), the soccer PRs'
 #     scenario, reward and options.
 #   - 2026-12-05: Added soccer_2v2_self_play (PyBullet), the self-play PRs'
-#     learned red, mirrored starts, opponent pool and shared training.
+#     learned red, mirrored starts, opponent pool and shared training; and
+#     soccer_2v2_fouls (PyBullet), the foul rule and its RL side.
 #     (Austin Beinder)
 # ==============================================================================
 # The regression suite (the silver record). Run:   python scripts/regress.py
@@ -61,4 +62,8 @@ envs   = ["pybullet"]         # soccer is PyBullet only
 
 [[case]]                      # soccer 2v2 self-play: learned red through the mirror, mirror_share,
 config = "configs/soccer_2v2_self_play.toml"  # the opponent pool (every kind), shared training
+envs   = ["pybullet"]         # soccer is PyBullet only
+
+[[case]]                      # soccer 2v2 self-play with fouls: the foul rule, free kicks, teammate
+config = "configs/soccer_2v2_fouls.toml"  # fouls, contact_obs, the foul prices, per-player charges
 envs   = ["pybullet"]         # soccer is PyBullet only

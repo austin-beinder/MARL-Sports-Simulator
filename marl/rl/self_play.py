@@ -9,6 +9,8 @@
 #     side, so the blue actor, critic and reward work unchanged for red.
 #   - 2026-12-05: The opponent pool (plan §4.2-§4.4): frozen actor snapshots
 #     and the per-episode opponent draw; by_opponent's win rates per kind.
+#     Fouls (docs/foul_plan.md): the mirror carries contact times and swaps
+#     foul events.
 # ==============================================================================
 """Soccer self-play (docs/self_play_plan.md), the RL side.
 
@@ -58,9 +60,15 @@ def _neg(v: Any) -> list[float]:
 
 
 def _player(p: dict) -> dict:
-    """One player's entry, rotated, without the blue-only ``calling``."""
-    return {"id": p["id"], "pos": _neg(p["pos"]), "vel": _neg(p["vel"]),
-            "has_possession": p["has_possession"]}
+    """One player's entry, rotated, without the blue-only ``calling``. Its contact times
+    (2026-12-05, soccer fouls) are its own, opponents and teammates by id: they carry over as
+    they are."""
+    out = {"id": p["id"], "pos": _neg(p["pos"]), "vel": _neg(p["vel"]),
+           "has_possession": p["has_possession"]}
+    for key in ("contact_opponents", "contact_teammates"):  # AI GENERATED (2026-12-05)
+        if key in p:
+            out[key] = list(p[key])
+    return out
 
 
 def mirror_state(s: dict) -> dict:
@@ -78,11 +86,17 @@ def _swap_agent(agent: Any) -> Any:
 def mirror_event(event: dict) -> dict:
     """One ICD §9 event with the teams swapped."""
     out = dict(event)
-    for key in ("agent", "from", "to", "scorer"):
+    for key in ("agent", "from", "to", "scorer", "free_kick"):  # free_kick: 2026-12-05
         if key in out:
             out[key] = _swap_agent(out[key])
     if event["type"] == "goal":
         out["team"] = SWAP[event["team"]]
+    ### AI GENERATED (2026-12-05: soccer fouls)
+    if event["type"] == "foul":
+        out["players"] = [_swap_agent(a) for a in event["players"]]
+        out["charged"] = [_swap_agent(a) for a in event["charged"]]
+        out["team"] = None if event["team"] is None else SWAP[event["team"]]
+    ### END AI GENERATED
     return out
 
 

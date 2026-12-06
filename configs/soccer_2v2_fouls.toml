@@ -1,0 +1,61 @@
+# ==============================================================================
+# AI CITATION
+# Tool:    Claude Code (Claude Opus 5.5)
+# Date:    2026-12-05
+# Author:  Austin Beinder
+# Usage:
+#   - 2026-12-05: Created this file: the regression suite's foul case, the
+#     self-play case (configs/soccer_2v2_self_play.toml) with fouls on
+#     (docs/foul_plan.md), the foul time short enough for the suite's 3
+#     iterations to call every kind.
+# ==============================================================================
+# Soccer 2v2 self-play with fouls: configs/soccer_2v2_self_play.toml, plus fouls between opponents
+# and between teammates, the contact-time observation, and the foul prices. foul_time is 0.25 s,
+# not the stages' 1 s, and the field a quarter of the usual one, so that a short run from an
+# untrained network calls fouls of every kind (free kicks, offsetting and teammate fouls). PyBullet only. Omitted keys take the defaults in marl/common/config.py.
+[shared]
+scenario = "soccer"
+n_blue = 2
+n_red = 2
+red_max_speed = 2.0  # the scripted red's speeds (scripted episodes and eval.csv), as in two_v_two
+max_episode_steps = 600  # 30 s at 20 decisions a second
+field_size = [8.0, 5.0]  # a quarter of the usual field, so untrained players meet and foul
+
+[shared.soccer]
+red_policy = "learned"  # a learned red moves under blue's speed rules
+red_carry_speed_factor = 0.75
+fouls = true            # fouls in self-play games (none against the scripted red)
+teammate_fouls = true
+foul_time = 0.25        # s; the stages use 1 s
+
+[shared.start]
+mirror_share = 0.5  # half the starts rotated 180 deg with the teams swapped (no kickoff layouts:
+                    # they don't fit on this field, and soccer_2v2_self_play covers them)
+
+[rl]
+horizon_seconds = 10.0
+kick_enabled = true
+contact_obs = true      # each player sees its contact times
+
+[rl.self_play]
+mode = "shared"
+latest_share = 0.5
+scripted_share = 0.2
+snapshot_every = 1
+eval_lag = 1
+
+[rl.ppo]
+lr_decay = "linear"
+
+[rl.reward]
+base = "goal"
+foul_value = 0.25        # the defaults, spelled out
+teammate_foul_value = 0.2
+foul_individual = 0.25
+shaping = [
+    { name = "pbrs_ball_to_goal", enabled = true, coef = 20.0 },
+    { name = "pbrs_ball_acquisition", enabled = true, coef = 2.0 },
+]
+
+[run]
+total_steps = 1_000_000

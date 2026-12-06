@@ -27,6 +27,8 @@
 #     left (both naming Config and config_to_dict) merged into one; no
 #     behaviour change.
 #     Usage entries put in date order.
+#   - 2026-12-05: The warm start adds rl.contact_obs's columns like new
+#     features (docs/foul_plan.md §4.3). (Austin Beinder)
 # ==============================================================================
 """Checkpoints (#23): actor + critic weights, optimizer states, progress counters
 and the resolved config, so a checkpoint is self-describing (``load_actor`` can
@@ -135,10 +137,15 @@ def warm_start(
         )
     ### AI GENERATED (2026-11-13: the layouts may also differ in the passer / call flags)
     # AI GENERATED (2026-11-23: and the soccer goals block)
-    old_obs = obs_blocks(o.n_blue, o.n_red, old.rl.passer_obs, old.rl.call_enabled, goal_obs_for(o))
-    new_obs = obs_blocks(n.n_blue, n.n_red, cfg.rl.passer_obs, cfg.rl.call_enabled, goal_obs_for(n))
-    old_state = state_blocks(o.n_blue, o.n_red, old.rl.passer_obs, old.rl.call_enabled)
-    new_state = state_blocks(n.n_blue, n.n_red, cfg.rl.passer_obs, cfg.rl.call_enabled)
+    # AI GENERATED (2026-12-05: and the contact times)
+    old_obs = obs_blocks(o.n_blue, o.n_red, old.rl.passer_obs, old.rl.call_enabled, goal_obs_for(o),
+                         old.rl.contact_obs)
+    new_obs = obs_blocks(n.n_blue, n.n_red, cfg.rl.passer_obs, cfg.rl.call_enabled, goal_obs_for(n),
+                         cfg.rl.contact_obs)
+    old_state = state_blocks(o.n_blue, o.n_red, old.rl.passer_obs, old.rl.call_enabled,
+                             old.rl.contact_obs)
+    new_state = state_blocks(n.n_blue, n.n_red, cfg.rl.passer_obs, cfg.rl.call_enabled,
+                             cfg.rl.contact_obs)
     if (old_obs, old_state) != (new_obs, new_state):
         obs_cols = _column_map(old_obs, new_obs)
         state_cols = _column_map(old_state, new_state)

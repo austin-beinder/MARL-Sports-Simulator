@@ -34,7 +34,9 @@
 #   - 2026-12-05: Self-play (docs/self_play_plan.md §4.5): run_episodes takes a
 #     red policy (red_policy: the actor through the mirror), a learned-red
 #     config plays the scripted red without one, and evaluate_head_to_head
-#     plays two actors on half-mirrored starts. (Austin Beinder)
+#     plays two actors on half-mirrored starts. Fouls (docs/foul_plan.md):
+#     EpisodeRecord.fouls in games with a learned red, and summarize's foul
+#     columns. (Austin Beinder)
 # ==============================================================================
 """Policy evaluation on fixed seeds (design #17, #23; walk-through steps 0 and 5).
 
@@ -156,6 +158,8 @@ def run_episodes(
                 called=memory.called,  # AI GENERATED (2026-11-13)
                 miscalled=memory.miscalled,  # AI GENERATED (2026-11-13)
                 outcome=memory.outcome,  # AI GENERATED (2026-11-23)
+                # AI GENERATED (2026-12-05): fouls, in games that call them (a learned red)
+                fouls=memory.foul_counts() if cfg.shared.soccer.fouls and red is not None else None,
             )
         )
     return records
@@ -200,10 +204,13 @@ def evaluate_head_to_head(
 ### END AI GENERATED
 
 
-def summarize(records: Sequence[EpisodeRecord], by_start: bool = False) -> dict[str, float]:
+def summarize(records: Sequence[EpisodeRecord], by_start: bool = False,
+              fouls: bool = False) -> dict[str, float]:  # AI GENERATED (2026-12-05: fouls)
     """Episode statistics with a FIXED set of keys (CSV columns), NaN where undefined.
     ``by_start`` (2026-11-24, soccer) adds the episode count and win / loss rates of each kickoff
-    start type and of the usual starts (``normal``)."""
+    start type and of the usual starts (``normal``). ``fouls`` (2026-12-05) adds the fouls per
+    game by kind and ``contact_share`` (FOUL_KEYS), over the games that call fouls (NaN without
+    any: games against a scripted red call none)."""
     nan = float("nan")
     lengths = np.array([r.length for r in records], dtype=float)
     out: dict[str, float] = {
@@ -235,7 +242,19 @@ def summarize(records: Sequence[EpisodeRecord], by_start: bool = False) -> dict[
             out[f"win_rate_{st}"] = rates["win_rate"]
             out[f"loss_rate_{st}"] = rates["loss_rate"]
     ### END AI GENERATED
+    ### AI GENERATED (2026-12-05: soccer fouls)
+    if fouls:
+        counted = [r.fouls for r in records if r.fouls is not None]
+        for key in FOUL_KEYS:
+            values = [c[key] for c in counted if not math.isnan(c[key])]
+            out[key] = float(np.mean(values)) if values else nan
+    ### END AI GENERATED
     return out
+
+
+# AI GENERATED (2026-12-05): summarize's foul columns (PassMemory.foul_counts)
+FOUL_KEYS = ("fouls_blue", "fouls_red", "teammate_fouls_blue", "teammate_fouls_red",
+             "offsetting_fouls", "contact_share")
 
 
 ### AI GENERATED (2026-11-11)

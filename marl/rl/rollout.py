@@ -40,7 +40,9 @@
 #     (marl/rl/self_play.py), a scripted one is set by reset's red_policy
 #     option. EpisodeRecord.opponent says which. Shared self-play: red's rows
 #     (the actor on red's view) join the buffer after blue's, with red's own
-#     reward, valid only while red is the current actor. (Austin Beinder)
+#     reward, valid only while red is the current actor. Fouls
+#     (docs/foul_plan.md): the Featurizer's contact_obs, the fouling player's
+#     own charge per row, and EpisodeRecord.fouls. (Austin Beinder)
 # ==============================================================================
 """Rollout collection: step the env with the current policy and fill the buffer.
 
@@ -102,10 +104,12 @@ class Featurizer:
         self.n_blue, self.n_red = sc.n_blue, sc.n_red
         # AI GENERATED (passer_obs,
         self.obs_builder = ObsBuilder(sc, cfg.rl.obs_ordering, cfg.rl.obs_mode, cfg.rl.passer_obs,
-                                      cfg.rl.call_enabled)  # call flags, 2026-11-13)
+                                      cfg.rl.call_enabled,  # call flags, 2026-11-13)
+                                      contact_obs=cfg.rl.contact_obs)  # AI GENERATED (2026-12-05)
         # AI GENERATED (flags)
         self.flattener = StateFlattener(sc, cfg.rl.horizon_mode, cfg.rl.passer_obs,
-                                        cfg.rl.call_enabled)
+                                        cfg.rl.call_enabled,
+                                        contact_obs=cfg.rl.contact_obs)  # AI GENERATED (2026-12-05)
         self.critic_mode = cfg.rl.critic_input
         self.obs_dim = self.obs_builder.dim
         self.state_dim = self.flattener.dim
@@ -150,6 +154,9 @@ class EpisodeRecord:
     outcome: str | None = None
     # AI GENERATED (2026-12-05): self-play: the opponent kind ("latest", "pool" or "scripted")
     opponent: str | None = None
+    # AI GENERATED (2026-12-05): soccer fouls: PassMemory.foul_counts(); None in a game that
+    # calls no fouls (fouls off, or a scripted red)
+    fouls: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -167,7 +174,8 @@ def make_buffer(cfg: Config, featurizer: Featurizer, actor: Actor) -> RolloutBuf
     n_blue = cfg.shared.n_blue
     rows = n_blue + (cfg.shared.n_red if cfg.rl.self_play.mode == "shared" else 0)
     return RolloutBuffer(cfg.rl.ppo.rollout_steps, rows, featurizer.obs_dim, featurizer.critic_dim,
-                         head_dims, n_blue=n_blue)
+                         head_dims, n_blue=n_blue,
+                         individual=cfg.shared.soccer.fouls)  # AI GENERATED (2026-12-05: fouls)
     ### END AI GENERATED
 
 
@@ -207,6 +215,7 @@ class RolloutCollector:
         self._shared = cfg.rl.self_play.mode == "shared"  # red's rows train too
         self._red_memory: PassMemory | None = None  # red's reward memory (shared mode)
         ### END AI GENERATED
+        self._fouls = cfg.shared.soccer.fouls  # AI GENERATED (2026-12-05): per-player charges
 
     ### AI GENERATED
     def set_reset_options(self, options: dict[str, Any]) -> None:
@@ -267,9 +276,18 @@ class RolloutCollector:
             ### AI GENERATED (2026-12-05: red's own reward, on the mirrored transition)
             red_reward = 0.0
             if red_trains:
+                red_info = mirror_info(info, self.cfg.shared.n_red)  # AI GENERATED (2026-12-05: named)
                 red_reward = self.reward_fn.parts(
                     mirror_state(s), red_view, mirror_state(s_next), eff, truncated,
-                    mirror_info(info, self.cfg.shared.n_red), self._red_memory).total
+                    red_info, self._red_memory).total
+            ### END AI GENERATED
+            ### AI GENERATED (2026-12-05: fouls: the fouling player's own charge, per row)
+            agent_reward = None
+            if self._fouls:
+                agent_reward = np.zeros(buf.n_agents)
+                agent_reward[:n_blue] = self.reward_fn.individual(info, n_blue)
+                if red_trains:
+                    agent_reward[n_blue:] = self.reward_fn.individual(red_info, self.cfg.shared.n_red)
             ### END AI GENERATED
             obs_next, cin_next = self._features(s_next)  # AI GENERATED (2026-12-05: red's rows too)
             with torch.no_grad():
@@ -292,6 +310,7 @@ class RolloutCollector:
                 call_log_prob=call_lp,  # AI GENERATED (2026-11-14)
                 red_reward=red_reward,  # AI GENERATED (2026-12-05)
                 red_valid=red_trains,  # AI GENERATED (2026-12-05)
+                agent_reward=agent_reward,  # AI GENERATED (2026-12-05: fouls)
             )
             if terminated or truncated:
                 episodes.append(
@@ -310,6 +329,9 @@ class RolloutCollector:
                         outcome=self._reward_memory.outcome,  # AI GENERATED (2026-11-23)
                         # AI GENERATED (2026-12-05)
                         opponent=None if self._opponent is None else self._opponent.kind,
+                        # AI GENERATED (2026-12-05: fouls, in games that call them)
+                        fouls=(self._reward_memory.foul_counts() if self._fouls and (
+                            self._opponent is None or self._opponent.kind != SCRIPTED) else None),
                     )
                 )
                 self._s = None  # no auto-reset (ICD §4): the next step starts a new episode

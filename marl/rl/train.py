@@ -58,7 +58,8 @@
 #     eval.csv head-to-head columns against the starting actor and a lagged
 #     snapshot. Shared self-play: the advantage and critic diagnostics count
 #     the rows that train, and red_rows_trained logs their share of red's
-#     rows. (Austin Beinder)
+#     rows. Fouls (docs/foul_plan.md): the foul columns in train.csv and in
+#     eval.csv's head-to-head games. (Austin Beinder)
 # ==============================================================================
 """Training loop (walk-through steps 0-6) and its command-line entry point.
 
@@ -191,6 +192,7 @@ def train(
     T = cfg.rl.ppo.rollout_steps
     n_iters = cfg.run.total_steps // T
     by_start = cfg.shared.scenario == "soccer"  # AI GENERATED (2026-11-24): win / loss per start type
+    fouls = cfg.shared.soccer.fouls  # AI GENERATED (2026-12-05): the foul columns
     log(
         f"[train] env={cfg.run.env} scenario={cfg.shared.scenario} {cfg.shared.n_blue}v{cfg.shared.n_red} "  # AI GENERATED (env=)
         f"critic={cfg.rl.critic_input} gamma={cfg.gamma:.4f} seed={cfg.run.seed} "
@@ -236,15 +238,18 @@ def train(
                     "iteration": iteration,
                     "env_steps": iteration * T,
                     "mode": "deterministic" if deterministic else "stochastic",
-                    **summarize(records, by_start=by_start),  # AI GENERATED (2026-11-24: by_start)
+                    # AI GENERATED (2026-11-24: by_start; 2026-12-05: fouls)
+                    **summarize(records, by_start=by_start, fouls=fouls),
                 }
                 ### AI GENERATED (2026-12-05: self-play head-to-head, both on half-mirrored starts)
                 if pool is not None:
                     lagged = pool.lagged(iteration)
                     for name, opponent in (("start", pool.start), ("lag", lagged)):
                         rates = summarize(evaluator.head_to_head(actor, opponent.actor,
-                                                                 deterministic))
-                        for key in ("win_rate", "loss_rate", "draw_rate"):
+                                                                 deterministic), fouls=fouls)
+                        # AI GENERATED (2026-12-05: and, with fouls, blue's and the contact)
+                        for key in ("win_rate", "loss_rate", "draw_rate") + (
+                                ("fouls_blue", "teammate_fouls_blue", "contact_share") if fouls else ()):
                             row[f"{key}_vs_{name}"] = rates[key]
                     row["lag_iteration"] = lagged.iteration
                 ### END AI GENERATED
@@ -311,7 +316,8 @@ def train(
                     "iteration": it,
                     "env_steps": it * T,
                     # AI GENERATED (2026-11-24: by_start)
-                    **{f"ep_{k}": v for k, v in summarize(stats.episodes, by_start).items()},
+                    **{f"ep_{k}": v for k, v
+                       in summarize(stats.episodes, by_start, fouls).items()},  # fouls: 2026-12-05
                     **pre,
                     **upd,
                     **cur,  # AI GENERATED (curriculum columns)
