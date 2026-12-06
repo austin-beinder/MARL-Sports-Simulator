@@ -349,5 +349,5 @@ What this says:
   15-35% of those in training.
 
 Next things to try, cheapest first: raise `scripted_share` (0.05 -> 0.15) to keep the anchor in
-the mix; seeds 1-2 before trusting the 59.5% (it is one seed); and an Elo round-robin over the
+the mix (`curriculum/soccer_self_play_scripted15.toml`, running); seeds 1-2 before trusting the 59.5% (it is one seed); and an Elo round-robin over the
 saved `iter_*.pt` snapshots (§4.5) for a cleaner progress curve than 50-game evals.

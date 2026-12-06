@@ -42,7 +42,8 @@ Usage:
     key).
   - 2026-12-05: The Self-play section (docs/self_play_plan.md): learned red,
     the mirror, the opponent pool, shared training, soccer_1v1.toml's
-    self_play stage and its frozen comparison; layout and commands.
+    self_play stage, its frozen and scripted_share 0.15 comparisons, the foul
+    plan pointer; layout and commands.
 -->
 
 # AGENTS.md
@@ -220,7 +221,9 @@ Plan and literature: `docs/self_play_plan.md`. Soccer only, PyBullet only, `n_bl
   1M steps, `lr_decay = "linear"`, `eval_every = 20`, `train_start` = two_v_two's kickoff layouts
   plus `mirror_share = 0.5`. `curriculum/soccer_self_play_frozen.toml` is the comparison
   (`mode = "frozen"`, `latest_share = 0`) from the same warm start (`init_from`, that
-  curriculum's `two_v_two` final.pt). `configs/soccer_2v2_self_play.toml` is the regression case.
+  curriculum's `two_v_two` final.pt), and `curriculum/soccer_self_play_scripted15.toml` the
+  same stage with `scripted_share = 0.15` (first runs: `docs/self_play_plan.md` §10).
+- Fouls (sustained contact with an opponent) are planned, not built: `docs/foul_plan.md`. `configs/soccer_2v2_self_play.toml` is the regression case.
 
 ## Hard constraints
 
