@@ -54,6 +54,12 @@ Usage:
     by Austin Beinder.
   2026-11-28: Usage entries put in date order (an 11-24 entry sat among
     the 11-11 ones).
+  2026-12-05: §6, §9, §10: soccer self-play (docs/self_play_plan.md): the
+    optional actions["red"] for soccer.red_policy = "learned", red kick events,
+    the red_policy and mirror_share reset options, and info["mirrored"].
+    Fouls (docs/foul_plan.md): each player's contact times in s, foul events,
+    the [shared.soccer] foul keys, then soccer.free_kicks. Decisions by Austin
+    Beinder.
 -->
 
 # Gym ↔ RL Layer Interface Control Document (ICD)
@@ -162,6 +168,11 @@ s = {
 - **Blue `calling` (added 2026-11-13):** each blue entry also has `"calling": bool`, the `call` it sent
   on the latest step (§6; False at reset). Reds have no `calling`. Optional for the RL side's parser,
   like `passer`.
+- **Contact times (added 2026-12-05, soccer with `soccer.fouls`, PyBullet):** every player entry, blue
+  and red, also has `"contact_opponents"` (seconds the player has been in contact with each opponent,
+  in the opponents' id order; 0 when apart) and `"contact_teammates"` (the same for each teammate, 0
+  for itself). They count toward a foul (§9) and restart at 0 after one; they're all 0 in a game
+  against a scripted red, which calls no fouls. Optional for the RL side's parser.
 - **A returned `s` is a snapshot (added 2026-10-14).**
   - Each `reset()` / `step()` call returns a new `s`.
   - The env never modifies a returned `s` afterwards, neither in later `step()` calls nor in `reset()`.
@@ -214,7 +225,12 @@ actions = {
 - **Call (added 2026-11-13):** a "got it" signal with no physical effect. The env only echoes it: each
   blue's `calling` in the returned `s` (§5) is its `call` from this step (False without the key).
   Both envs do this. The RL side sends it only with `rl.call_enabled`.
-- Red agents aren't in `actions`; red is scripted inside the env.
+- Red agents aren't in `actions`; red is scripted inside the env. **Except (2026-12-05, soccer
+  self-play):** with `soccer.red_policy = "learned"` (or reset's `"red_policy": "learned"`, §9),
+  `actions` must also have `"red"`: a list of `M` entries in the same format as blue's, without
+  `call`. The reds then move and kick exactly like blues (blue's `max_speed`, `carry_speed_factor`
+  and `free_speed_factor`, not `red_max_speed`), all in **world coordinates**: making red's view
+  "attack east" is the RL side's job. With a scripted red, a `"red"` key is an error.
 - Malformed actions (wrong length, NaN, out of range, wrong type) should **raise an error**, not be
   silently fixed. (The RL side guarantees valid ranges and types; an error means a bug.)
 
@@ -272,7 +288,10 @@ RL side.
 info = {
     "events": [                  # what happened during this step, in order
         {"type": "possession_change", "from": ("blue", 0) or None, "to": ("red", 0) or None},
-        {"type": "kick", "agent": ("blue", 0)},
+        {"type": "kick", "agent": ("blue", 0)},  # ("red", j) for a learned red (2026-12-05)
+        {"type": "foul", "kind": "opponent" or "teammate", "players": [("blue", 1), ("red", 0)],
+         "charged": [("blue", 1)], "team": "blue" or "red" or None, "free_kick": ("red", 0) or None,
+         "carrier": False, "contact_time": 1.0},  # soccer fouls only (2026-12-05)
         {"type": "goal", "team": "blue", "scorer": ("blue", 0) or ("red", 0) or None,
          "own_goal": False, "carried": True},  # soccer only, last (2026-11-23)
         ...
@@ -280,6 +299,23 @@ info = {
     "kick_applied": [bool, ...], # per blue agent: did a kick actually happen this step
 }
 ```
+
+A learned red's kicks (2026-12-05) appear only as `kick` events with `"agent": ("red", j)`;
+`kick_applied` stays blue's.
+
+Fouls (2026-12-05, `soccer.fouls`, only in games with a learned red; docs/foul_plan.md): two
+opponents in contact for `soccer.foul_time` s (two teammates too, with `soccer.teammate_fouls`) make
+a foul event. `charged` are the players at fault: the harder pusher (velocity toward the other,
+averaged over the contact), or when the pushes are within `soccer.push_margin` the one without the
+ball, or both if neither has it. `team` concedes the foul (None for offsetting fouls between
+opponents). One opponent's foul is a free kick: the fouled player (`free_kick`) gets the ball where
+it stands, which is a `possession_change` event before the foul, and its opponents within
+`soccer.free_kick_distance` are moved out to that distance. With `soccer.free_kicks =
+"possession"` (2026-12-06) only if the fouled player's team had the ball when the contact began, or
+the player at fault holds it; otherwise `free_kick` is None and the two are moved apart. Offsetting
+and teammate fouls move the two players `soccer.foul_separation` apart. `carrier`: the fouled player held the ball. The RL side
+prices fouls (`rl.reward.foul_value`, `teammate_foul_value`, `foul_individual`,
+`contact_individual`).
 
 At `reset`, `events` is empty and `kick_applied` is all False. The episode length (the evaluation
 metric) is `s["step"]` at episode end, in control steps. A soccer reset that drew a kickoff layout
@@ -311,6 +347,12 @@ options = {
     "opponent_ball_dist": float, # every opponent starts at least this far from the ball
     "upfield_share": float,      # red on the ball: how often 1 to n_blue blues start past the ball,
                                  # each able to reach its goal mouth 0.5 s before red could carry it in
+    # soccer self-play (2026-12-05)
+    "mirror_share": float,       # soccer, n_blue = n_red: share of resets whose spawn is rotated 180
+                                 # deg with the teams swapped (a red may start holding the ball);
+                                 # reset's info then has "mirrored": True. 0 = the usual starts
+    "red_policy": str,           # soccer only, not a [shared.start] key: red's policy for this
+                                 # episode ("chase", "dribble" or "learned"); default soccer.red_policy
 }
 ```
 
@@ -387,7 +429,11 @@ teammate's call. Both sides validate the config **at load**.
 | `possession_radius`                 | [OPEN]        | §8                                                       |
 | start-distribution options          | see §9        |                                                          |
 | `soccer.goal_width`, `soccer.goal_depth` | 2.0, 0.5 m | soccer only (2026-11-23): each goal's mouth, post to post, and how far its pocket goes back |
-| `soccer.red_policy`                 | `chase`       | soccer only (2026-11-23): red's fixed policy, `chase` (every red chases the ball) or `dribble` (a red with the ball carries it into blue's goal, the others chase it) |
+| `soccer.red_policy`                 | `chase`       | soccer only (2026-11-23): red's fixed policy, `chase` (every red chases the ball) or `dribble` (a red with the ball carries it into blue's goal, the others chase it); 2026-12-05: or `learned` (self-play: `actions["red"]`, §6) |
+| `soccer.fouls`, `soccer.teammate_fouls` | false, false | soccer self-play only (2026-12-05): call fouls (§9) between opponents, and between teammates |
+| `soccer.foul_time`, `soccer.foul_grace`, `soccer.push_margin` | 1.0 s, 0.1 s, 0.2 m/s | the contact a foul takes, the gap that doesn't end a contact, and how close two pushes are to count as even |
+| `soccer.free_kick_distance`, `soccer.foul_separation` | 2.0 m, 1.0 m | how far a free kick moves the fouled player's opponents out, and how far apart offsetting and teammate fouls move the two |
+| `soccer.free_kicks` | `always` | which one-player fouls between opponents are free kicks (2026-12-06): `always`, or `possession` (the fouled team had the ball when the contact began, or the player at fault holds it) |
 
 **Calibration:** before training, the RL side tunes `red_max_speed` (and `carry_speed_factor` if needed) so
 that a scripted "flee" policy survives roughly 30–70% of `max_episode_steps`. If red is always faster

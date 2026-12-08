@@ -1,0 +1,56 @@
+# ==============================================================================
+# AI CITATION
+# Tool:    Claude Code (Claude Opus 5.5)
+# Date:    2026-12-05
+# Author:  Austin Beinder
+# Usage:
+#   - 2026-12-05: Created this file: the frozen-opponent comparison for the
+#     self_play stage of curriculum/soccer_1v1.toml (docs/self_play_plan.md
+#     §4.4, §9 decision 5).
+# ==============================================================================
+# Idea 1 of docs/self_play_plan.md on its own: red is always a frozen copy of the actor (a
+# snapshot from the pool, taken every 10 iterations, or 5% of games the scripted dribbling red),
+# never the latest actor, and only blue's experience trains. Everything else is soccer_1v1.toml's
+# self_play stage, from the same warm start (that curriculum's two_v_two actor and critic), so the
+# two runs compare the opponent schemes:
+#
+#   python curriculum/runner.py curriculum/soccer_1v1.toml --seed 0 --start-at self_play
+#   python curriculum/runner.py curriculum/soccer_self_play_frozen.toml --seed 0
+
+name = "soccer_self_play_frozen"
+config = "configs/soccer_1v1_dribble.toml"
+env = "pybullet"
+init_from = "runs/curriculum_soccer_1v1_pybullet_seed0/04_two_v_two/checkpoints/final.pt"
+
+[overrides.rl]
+kick_enabled = true
+
+[[stage]]
+name = "self_play_frozen"
+total_steps = 1_000_000
+
+[stage.overrides.shared]
+n_blue = 2
+n_red = 2
+red_max_speed = 2.0
+
+[stage.overrides.shared.soccer]
+red_policy = "learned"
+red_carry_speed_factor = 0.75
+
+[stage.overrides.rl.self_play]
+mode = "frozen"             # red's experience never trains
+latest_share = 0.0          # never the latest actor: 95% pool snapshots, 5% the scripted red
+
+[stage.overrides.rl.ppo]
+lr_decay = "linear"
+
+[stage.overrides.run]
+eval_every = 20
+
+[stage.train_start]
+mirror_share = 0.5
+soccer_start_mix = 0.8
+ball_spot_weights = [2, 2, 1]
+red_ball_share = 0.65
+upfield_share = 0.5

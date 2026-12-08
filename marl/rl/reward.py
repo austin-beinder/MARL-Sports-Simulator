@@ -57,6 +57,11 @@
 #     pbrs_ball_acquisition and pbrs_ball_to_goal terms are now
 #     pbrs(ball_potential) and pbrs(goal_potential), and ball_potential reads
 #     soccer from the config; no behaviour change.
+#   - 2026-12-05: PassMemory ignores a red's kick (soccer self-play: a learned
+#     red kicks too): it is no blue's kick in play and no pass. Fouls
+#     (docs/foul_plan.md): the goal reward prices them, RewardModule.individual
+#     charges the fouling player (and, with contact_individual, both players of
+#     the contact), and PassMemory counts them. (Austin Beinder)
 # ==============================================================================
 """RL-side reward module (design #14, #15). The env never computes rewards.
 
@@ -262,8 +267,17 @@ def ball_potential(s: dict, cfg: Config) -> float:
 
 ### AI GENERATED (2026-11-23: soccer)
 def goal(s, actions, s_next, effective_terminal, truncated, info, cfg) -> float:
-    """+-1 / (1 - gamma) per goal this step: + for blue's, - for red's (see the docstring)."""
+    """+-1 / (1 - gamma) per goal this step: + for blue's, - for red's (see the docstring).
+    2026-12-05: a foul (docs/foul_plan.md) is a fraction of a goal for the other side:
+    rl.reward.foul_value, or teammate_foul_value for two teammates; offsetting fouls are worth 0."""
     score = sum(1.0 if e["team"] == "blue" else -1.0 for e in info["events"] if e["type"] == "goal")
+    ### AI GENERATED (2026-12-05: fouls)
+    fouls = [e for e in info["events"] if e["type"] == "foul" and e["team"] is not None]
+    if fouls:
+        rw = cfg.rl.reward
+        score -= sum((rw.teammate_foul_value if e["kind"] == "teammate" else rw.foul_value)
+                     * (1.0 if e["team"] == "blue" else -1.0) for e in fouls)
+    ### END AI GENERATED
     return score / (1.0 - cfg.gamma)
 
 
@@ -348,6 +362,25 @@ class PassMemory:
     goals_for: int = 0
     goals_against: int = 0
     keeps_score: bool = False  # 2026-11-23: a soccer episode (outcome says who won)
+    ### AI GENERATED (2026-12-05: soccer fouls, by kind; steps with a blue-red contact, of all)
+    fouls_blue: int = 0  # blue fouling a red (and conceding a free kick)
+    fouls_red: int = 0
+    teammate_fouls_blue: int = 0
+    teammate_fouls_red: int = 0
+    offsetting_fouls: int = 0
+    contact_steps: int = 0
+    steps: int = 0
+    ### END AI GENERATED
+
+    ### AI GENERATED (2026-12-05)
+    def foul_counts(self) -> dict[str, float]:
+        """This episode's fouls by kind, and the share of its steps with a blue-red contact."""
+        return {"fouls_blue": self.fouls_blue, "fouls_red": self.fouls_red,
+                "teammate_fouls_blue": self.teammate_fouls_blue,
+                "teammate_fouls_red": self.teammate_fouls_red,
+                "offsetting_fouls": self.offsetting_fouls,
+                "contact_share": self.contact_steps / self.steps if self.steps else float("nan")}
+    ### END AI GENERATED
 
     @property
     def outcome(self) -> str | None:  # AI GENERATED (2026-11-23)
@@ -375,6 +408,25 @@ class PassMemory:
         short."""
         # AI GENERATED (2026-11-13: returned)
         in_play, completed, returned = self.kicker, False, False
+        ### AI GENERATED (2026-12-05: soccer fouls)
+        if s_next is not None and s_next["blue"] and "contact_opponents" in s_next["blue"][0]:
+            self.steps += 1
+            self.contact_steps += any(t > 0 for b in s_next["blue"] for t in b["contact_opponents"])
+        for event in info["events"]:
+            if event["type"] != "foul":
+                continue
+            if event["kind"] == "teammate":
+                if event["team"] == "blue":
+                    self.teammate_fouls_blue += 1
+                else:
+                    self.teammate_fouls_red += 1
+            elif event["team"] is None:
+                self.offsetting_fouls += 1
+            elif event["team"] == "blue":
+                self.fouls_blue += 1
+            else:
+                self.fouls_red += 1
+        ### END AI GENERATED
         for event in info["events"]:
             ### AI GENERATED (2026-11-23: soccer)
             if event["type"] == "goal":
@@ -383,8 +435,13 @@ class PassMemory:
                 else:
                     self.goals_against += 1
             ### END AI GENERATED
+            ### AI GENERATED (2026-12-05: a learned red kicks too; its kick is no blue's pass)
+            if event["type"] == "kick" and event["agent"][0] != "blue":
+                self.kicker = None
+                continue
+            ### END AI GENERATED
             if event["type"] == "kick":
-                self.kicker = in_play = event["agent"][1]  # blue kicks are the only kicks (ICD §6)
+                self.kicker = in_play = event["agent"][1]  # a blue's kick
                 self.kicks += 1  # AI GENERATED (2026-11-11)
                 self.closest = math.inf  # a new kick: measure its path from scratch
                 # AI GENERATED (2026-11-10)
@@ -809,6 +866,25 @@ class RewardModule:
             shaping += coef * term(*args)
         # Without shaping, base + 0.0 == base exactly: survival-only runs reproduce bit for bit.
         return RewardParts(base, shaping, self.scale * (base + shaping))
+
+    ### AI GENERATED (2026-12-05: soccer fouls, docs/foul_plan.md §4.2)
+    def individual(self, info: dict, n_blue: int) -> np.ndarray:
+        """Each blue's own extra reward this step, already in the learner's units (like ``total``):
+        minus rl.reward.foul_individual for every foul it is charged with, and (2026-12-06) minus
+        rl.reward.contact_individual for every foul whose contact it was in, charged or not. Not
+        part of the team reward: the buffer adds it to that blue's row only."""
+        rw = self._cfg.rl.reward
+        out = np.zeros(n_blue)
+        for event in info["events"]:
+            if event["type"] == "foul":
+                for team, i in event["charged"]:
+                    if team == "blue":
+                        out[i] -= rw.foul_individual
+                for team, i in event["players"]:
+                    if team == "blue":
+                        out[i] -= rw.contact_individual
+        return out
+    ### END AI GENERATED
 
     def __call__(
         self,

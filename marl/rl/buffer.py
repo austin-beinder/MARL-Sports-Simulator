@@ -14,6 +14,12 @@
 #     behaviour change. (Austin Beinder)
 #   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
 #     oldest first; no behaviour change.
+#   - 2026-12-05: Shared self-play (docs/self_play_plan.md §4.4): red's rows
+#     after blue's (n_blue), red's own team reward, and a valid mask that
+#     leaves out red rows a snapshot or the scripted red played; minibatches
+#     then split the valid rows only. Fouls (docs/foul_plan.md): per-row
+#     extra rewards (individual), added to the team's before GAE.
+#     (Austin Beinder)
 # ==============================================================================
 """Rollout buffer (design #20).
 
@@ -69,9 +75,27 @@ class Minibatch:
 
 
 class RolloutBuffer:
-    def __init__(self, n_steps: int, n_agents: int, obs_dim: int, critic_dim: int, head_dims: dict[str, int]):
+    def __init__(self, n_steps: int, n_agents: int, obs_dim: int, critic_dim: int, head_dims: dict[str, int],
+                 n_blue: int | None = None,  # AI GENERATED (2026-12-05)
+                 individual: bool = False):  # AI GENERATED (2026-12-05: soccer fouls)
         T, N = n_steps, n_agents
         self.n_steps, self.n_agents = T, N
+        ### AI GENERATED (2026-12-05: shared self-play)
+        # Rows n_blue.. are red's (the same actor through the mirror), with red's own reward
+        # (red_rewards) and a valid mask (rows a snapshot or the scripted red played don't train).
+        # n_blue = None: every row is blue's, as before.
+        self.n_blue = N if n_blue is None else n_blue
+        if not 1 <= self.n_blue <= N:
+            raise ValueError(f"n_blue must be in [1, {N}], got {n_blue}")
+        self.red_rewards = np.zeros(T, dtype=np.float64)
+        self.valid = np.ones((T, N), dtype=np.float32)
+        ### END AI GENERATED
+        ### AI GENERATED (2026-12-05: soccer fouls)
+        # individual: each row's own extra reward (a foul's charge to the player who made it),
+        # added to its team's reward before GAE. Off: the team reward alone, as before.
+        self.individual = individual
+        self.agent_rewards = np.zeros((T, N), dtype=np.float64)
+        ### END AI GENERATED
         self.obs = np.zeros((T, N, obs_dim), dtype=np.float32)
         self.critic_in = np.zeros((T, N, critic_dim), dtype=np.float32)
         self.samples = {h: np.zeros((T, N, k), dtype=np.float32) for h, k in head_dims.items()}
@@ -117,6 +141,11 @@ class RolloutBuffer:
         pickup: int | None = None,  # AI GENERATED (2026-11-14): the blue who got the ball this step
         # AI GENERATED (2026-11-14): [N], the call head's part of log_prob
         call_log_prob: Any = None,
+        ### AI GENERATED (2026-12-05: shared self-play)
+        red_reward: float = 0.0,  # red's team reward (rows n_blue..)
+        red_valid: bool = True,  # False: red was a snapshot or scripted this step
+        ### END AI GENERATED
+        agent_reward: Any = None,  # AI GENERATED (2026-12-05): [N], each row's own extra reward
     ) -> None:
         """Store one control step (all N agents)."""
         if self.full:
@@ -136,6 +165,23 @@ class RolloutBuffer:
         self.values[t] = _row(value, (self.n_agents,), "value")
         self.next_values[t] = _row(next_value, (self.n_agents,), "next_value")
         self.rewards[t] = reward
+        ### AI GENERATED (2026-12-05)
+        if not np.isfinite(red_reward):
+            raise ValueError(f"red_reward must be finite, got {red_reward}")
+        self.red_rewards[t] = red_reward
+        self.valid[t, self.n_blue:] = float(red_valid)
+        ### END AI GENERATED
+        ### AI GENERATED (2026-12-05)
+        if agent_reward is not None:
+            if not self.individual:
+                raise ValueError("this buffer has no per-row rewards (individual=False)")
+            row = np.asarray(agent_reward, dtype=np.float64)
+            if row.shape != (self.n_agents,) or not np.all(np.isfinite(row)):
+                raise ValueError(f"agent_reward must be {self.n_agents} finite numbers")
+            self.agent_rewards[t] = row
+        elif self.individual:
+            self.agent_rewards[t] = 0.0
+        ### END AI GENERATED
         self.terminated[t] = terminated
         self.truncated[t] = truncated
         self.effective_terminal[t] = effective_terminal
@@ -149,8 +195,19 @@ class RolloutBuffer:
     def compute_advantages(self, gamma: float, lam: float) -> None:
         if not self.full:
             raise RuntimeError(f"the buffer holds {self.t} of {self.n_steps} steps; fill it first")
+        ### AI GENERATED (2026-12-05: with red rows, each team's own reward)
+        rewards = self.rewards
+        if self.n_blue < self.n_agents:
+            rewards = np.concatenate(
+                [np.repeat(self.rewards[:, None], self.n_blue, axis=1),
+                 np.repeat(self.red_rewards[:, None], self.n_agents - self.n_blue, axis=1)], axis=1)
+        if self.individual:  # 2026-12-05: soccer fouls, each row's own charge on top
+            if rewards.ndim == 1:
+                rewards = np.repeat(rewards[:, None], self.n_agents, axis=1)
+            rewards = rewards + self.agent_rewards
+        ### END AI GENERATED
         adv, ret = compute_gae(
-            self.rewards,
+            rewards,  # AI GENERATED (2026-12-05: was self.rewards)
             self.values,
             self.next_values,
             self.effective_terminal,
@@ -186,9 +243,12 @@ class RolloutBuffer:
         if not self._advantages_ready:
             raise RuntimeError("call compute_advantages() before iterating minibatches")
         n = self.n_steps * self.n_agents
-        if num_minibatches < 1 or n % num_minibatches:
+        ### AI GENERATED (2026-12-05: shared self-play leaves some red rows out)
+        masked = not np.all(self.valid > 0)
+        if num_minibatches < 1 or (n % num_minibatches and not masked):
             raise ValueError(f"T * N = {n} is not divisible by num_minibatches = {num_minibatches}")
         size = n // num_minibatches
+        ### END AI GENERATED
 
         def flat(a: np.ndarray) -> torch.Tensor:  # [T, N, ...] -> [T*N, ...], row t*N + i
             return torch.from_numpy(a.reshape(n, *a.shape[2:]))
@@ -200,9 +260,19 @@ class RolloutBuffer:
         # AI GENERATED
         call_lp, call_adv, call_valid = (flat(self.call_log_probs), flat(self.call_advantages),
                                          flat(self.call_valid))
-        perm = torch.from_numpy(rng.permutation(n))
-        for k in range(num_minibatches):
-            j = perm[k * size : (k + 1) * size]
+        perm = rng.permutation(n)
+        ### AI GENERATED (2026-12-05: only the valid rows, in num_minibatches nearly equal parts;
+        ### without a masked row the split is exactly the old one)
+        if masked:
+            keep = perm[self.valid.reshape(n)[perm] > 0]
+            parts = [torch.from_numpy(j) for j in np.array_split(keep, num_minibatches)]
+        else:
+            perm = torch.from_numpy(perm)
+            parts = [perm[k * size : (k + 1) * size] for k in range(num_minibatches)]
+        ### END AI GENERATED
+        for j in parts:
+            if len(j) == 0:  # AI GENERATED (2026-12-05): fewer valid rows than minibatches
+                continue
             yield Minibatch(
                 obs=obs[j],
                 critic_in=critic_in[j],
@@ -224,3 +294,10 @@ def _row(x: Any, shape: tuple[int, ...], name: str) -> np.ndarray:
     if not np.all(np.isfinite(a)):
         raise ValueError(f"{name} must be finite")
     return a
+
+
+### AI GENERATED (2026-12-05)
+def valid_rows(buf: RolloutBuffer, x: np.ndarray) -> np.ndarray:
+    """A [T, N] array's entries in the rows that train (all of them without shared self-play)."""
+    return x[buf.valid > 0]
+### END AI GENERATED

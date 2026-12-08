@@ -1,0 +1,87 @@
+# ==============================================================================
+# AI CITATION
+# Tool:    Claude Code (Claude Opus 5.5)
+# Date:    2026-12-05
+# Author:  Austin Beinder
+# Usage:
+#   - 2026-12-05: Created this file: the self_play stage of
+#     curriculum/soccer_1v1.toml with fouls (docs/foul_plan.md) and more games
+#     against the scripted red (docs/self_play_plan.md §10). Then, after the
+#     first run (docs/foul_plan.md §10.1): free kicks only give back a ball the
+#     fouled team had, and both players of a called foul's contact pay a
+#     quarter goal (rl.reward.contact_individual).
+# ==============================================================================
+# soccer_1v1.toml's self_play stage (shared mode) with two changes:
+#
+# - fouls (docs/foul_plan.md): a blue and a red in contact for 1 s foul (the harder pusher; even:
+#   the one without the ball, or both), and so do two teammates. A foul costs the team a quarter
+#   goal (a fifth for teammates), and the player at fault another quarter; one player's foul is a
+#   free kick for the other side. Games against the scripted red call no fouls, so eval.csv stays
+#   comparable with the earlier stages. Every player sees its contact times (rl.contact_obs).
+#   2026-12-06, after the first run (docs/foul_plan.md §10): being fouled was worth ~0.6 of a goal,
+#   mostly the free kick handing over a loose ball, and contact rose from 19% to 33% of steps. So
+#   the free kick only gives back a ball the fouled team had when the contact began (or takes it
+#   from a carrier who fouled); other fouls move the two apart. And both players of the contact pay
+#   contact_individual (a quarter goal), so the player leaned on gains nothing by lingering: its
+#   team's quarter goal is matched by its own charge. The first run (free kicks always, no contact
+#   charge) is in runs/curriculum_soccer_self_play_fouls_pybullet_seed0_v1/.
+# - scripted_share 0.15 instead of 0.05, taken from the pool's share (80% the latest actor, 5% pool
+#   snapshots, 15% the scripted dribbling red): the first self_play run beat its starting actor 72%
+#   of the time but slipped against the scripted red (72% -> 60% wins, 15% draws).
+#
+# Same warm start as the self_play stage and its frozen comparison (that curriculum's two_v_two
+# actor and critic), so the runs compare:
+#
+#   python curriculum/runner.py curriculum/soccer_1v1.toml --seed 0 --start-at self_play
+#   python curriculum/runner.py curriculum/soccer_self_play_fouls.toml --seed 0
+
+name = "soccer_self_play_fouls"
+config = "configs/soccer_1v1_dribble.toml"
+env = "pybullet"
+init_from = "runs/curriculum_soccer_1v1_pybullet_seed0/04_two_v_two/checkpoints/final.pt"
+
+[overrides.rl]
+kick_enabled = true
+
+[[stage]]
+name = "self_play_fouls"
+total_steps = 1_000_000
+
+[stage.overrides.shared]
+n_blue = 2
+n_red = 2
+red_max_speed = 2.0
+
+[stage.overrides.shared.soccer]
+red_policy = "learned"
+red_carry_speed_factor = 0.75
+fouls = true                # 1 s of contact (the defaults: foul_time 1.0, push_margin 0.2 m/s,
+teammate_fouls = true       # free_kick_distance 2 m, foul_separation 1 m)
+free_kicks = "possession"   # a free kick gives back a ball the fouled team had (or a carrier's)
+
+[stage.overrides.rl]
+contact_obs = true          # every player sees its contact times
+new_player_init = "random"  # the contact columns start at the fresh init, not zero, so the
+                            # warm-started actor sees them from the start
+
+[stage.overrides.rl.reward]
+contact_individual = 0.25   # both players of a called foul's contact; the fouler also pays
+                            # foul_individual (0.25)
+
+[stage.overrides.rl.self_play]
+mode = "shared"
+latest_share = 0.8
+scripted_share = 0.15       # was 0.05; the pool gets the remaining 5%
+
+[stage.overrides.rl.ppo]
+lr_decay = "linear"
+
+[stage.overrides.run]
+eval_every = 20
+
+[stage.train_start]
+mirror_share = 0.5
+soccer_start_mix = 0.8
+ball_spot_weights = [2, 2, 1]
+red_ball_share = 0.65
+upfield_share = 0.5

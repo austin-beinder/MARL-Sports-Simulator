@@ -38,6 +38,10 @@
 #   - 2026-11-29: A stage's own base config (config key); the soccer_1v1
 #     curriculum starts with keepaway_1v1.toml's go_to_target and free_ball
 #     stages (same configs) instead of init_from.
+#   - 2026-12-05: soccer_1v1.toml's self_play stage, the frozen comparison
+#     curriculum (docs/self_play_plan.md) and the fouls stage (docs/foul_plan.md);
+#     soccer_1v1.toml's shorter caps on free_ball, dribbling_red and two_v_two; the fouls
+#     stage's free_kicks and contact_individual.
 # ==============================================================================
 """Tests for curriculum training (curriculum/runner.py and train()'s hooks).
 
@@ -751,22 +755,27 @@ def test_soccer_curriculum_loads():
     ### AI GENERATED (2026-11-29): stages 1-2 are keepaway_1v1.toml's go_to_target and free_ball
     assert c.init_from is None  # trains from a fresh network, no keep-away run needed first
     assert [s.name for s in c.stages] == ["go_to_target", "free_ball", "dribbling_red",
-                                          "two_v_two"]
+                                          "two_v_two", "self_play"]  # self_play: 2026-12-05
     keepaway = load_curriculum(ROOT / "curriculum" / "keepaway_1v1.toml")
+    # the same apart from step caps: free_ball stops at 400k here (2026-12-06)
+    def capless(cfg):
+        return config_to_dict(replace(cfg, run=replace(cfg.run, total_steps=0)))
+
     for seed in (None, 3):
-        assert ([config_to_dict(cfg) for cfg in stage_configs(c, seed)[:2]]
-                == [config_to_dict(cfg) for cfg in stage_configs(keepaway, seed)[:2]])
+        assert ([capless(cfg) for cfg in stage_configs(c, seed)[:2]]
+                == [capless(cfg) for cfg in stage_configs(keepaway, seed)[:2]])
+    assert [s.total_steps for s in c.stages[:2]] == [keepaway.stages[0].total_steps, 400_000]
     for mine, theirs in zip(c.stages[:2], keepaway.stages[:2]):
         assert mine.config == ROOT / "configs" / "keepaway_1v1.toml"
-        assert replace(mine, config=None) == theirs  # same gate, levels, overrides
+        assert replace(mine, config=None, total_steps=0) == replace(theirs, total_steps=0)
     assert all(cfg.run.env == "pybullet" and cfg.rl.kick_enabled for cfg in stage_configs(c))
-    c.stages = c.stages[2:]  # the soccer stages, as they were before 2026-11-29
+    c.stages = c.stages[2:4]  # the scripted-red soccer stages, as they were before 2026-11-29
     ### END AI GENERATED
     configs = stage_configs(c)
     # survival says nothing in soccer: no gate
     assert all(s.threshold is None for s in c.stages)
     assert all(cfg.shared.scenario == "soccer" and cfg.shared.soccer.red_policy == "dribble"
-               and cfg.run.total_steps == 1_000_000 and cfg.run.env == "pybullet"
+               and cfg.run.total_steps == 200_000 and cfg.run.env == "pybullet"
                and cfg.rl.kick_enabled for cfg in configs)
     assert [(cfg.shared.n_blue, cfg.shared.n_red) for cfg in configs] == [(1, 1), (2, 2)]
     # stage 2 (2026-11-24): red has blue's speeds, 2.0 m/s free and 1.5 m/s carrying
@@ -785,6 +794,51 @@ def test_soccer_curriculum_loads():
     assert train_start.soccer_start_mix == 0.8 and train_start.red_ball_share > 0.5
     assert train_start.ball_spot_weights[2] < min(train_start.ball_spot_weights[:2])
     ### END AI GENERATED
+### END AI GENERATED
+
+
+### AI GENERATED (2026-12-05: self-play, docs/self_play_plan.md)
+def test_self_play_stage_and_its_frozen_comparison():
+    c = load_curriculum(ROOT / "curriculum" / "soccer_1v1.toml")
+    frozen = load_curriculum(ROOT / "curriculum" / "soccer_self_play_frozen.toml")
+    shared_cfg, frozen_cfg = stage_configs(c)[-1], stage_configs(frozen)[0]
+    assert frozen.init_from == (ROOT / "runs" / "curriculum_soccer_1v1_pybullet_seed0"
+                                / "04_two_v_two" / "checkpoints" / "final.pt")
+    for cfg in (shared_cfg, frozen_cfg):
+        assert cfg.shared.scenario == "soccer" and cfg.shared.soccer.red_policy == "learned"
+        assert (cfg.shared.n_blue, cfg.shared.n_red) == (2, 2) and cfg.rl.kick_enabled
+        assert cfg.shared.start.mirror_share == 0  # eval: the usual starts, scripted red
+    assert shared_cfg.rl.self_play.mode == "shared" and shared_cfg.rl.self_play.latest_share == 0.8
+    assert frozen_cfg.rl.self_play.mode == "frozen" and frozen_cfg.rl.self_play.latest_share == 0
+    # the same stage apart from the opponent scheme
+    assert (config_to_dict(replace(frozen_cfg, rl=replace(frozen_cfg.rl,
+                                                          self_play=shared_cfg.rl.self_play)))
+            == config_to_dict(shared_cfg))
+    assert c.stages[-1].train_start == frozen.stages[0].train_start
+    assert training_start_config(shared_cfg, c.stages[-1]).shared.start.mirror_share == 0.5
+
+
+def test_the_fouls_stage_is_self_play_with_fouls_and_more_scripted_games():
+    c = load_curriculum(ROOT / "curriculum" / "soccer_1v1.toml")
+    fouls = load_curriculum(ROOT / "curriculum" / "soccer_self_play_fouls.toml")
+    shared_cfg, fouls_cfg = stage_configs(c)[-1], stage_configs(fouls)[0]
+    assert fouls.init_from == load_curriculum(
+        ROOT / "curriculum" / "soccer_self_play_frozen.toml").init_from
+    so = fouls_cfg.shared.soccer
+    assert so.fouls and so.teammate_fouls and so.foul_time == 1.0
+    assert so.free_kicks == "possession"  # 2026-12-06
+    assert fouls_cfg.rl.contact_obs and fouls_cfg.rl.new_player_init == "random"
+    assert fouls_cfg.rl.self_play.scripted_share == 0.15
+    assert fouls_cfg.rl.reward.contact_individual == 0.25  # 2026-12-06
+    # the self_play stage apart from those
+    assert (config_to_dict(replace(
+        fouls_cfg,
+        shared=replace(fouls_cfg.shared, soccer=shared_cfg.shared.soccer),
+        rl=replace(fouls_cfg.rl, contact_obs=False, new_player_init="zero",
+                   self_play=shared_cfg.rl.self_play,
+                   reward=replace(fouls_cfg.rl.reward, contact_individual=0.0))))
+            == config_to_dict(shared_cfg))
+    assert c.stages[-1].train_start == fouls.stages[0].train_start
 ### END AI GENERATED
 
 

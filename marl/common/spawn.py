@@ -25,6 +25,9 @@
 #   - 2026-11-28: Repaired this header after the soccer merges (#49's merged
 #     11-07 entry back, the 11-23 entry after it).
 #     Usage entries put in date order.
+#   - 2026-12-05: The mirror_share option (soccer self-play): a share of resets
+#     rotated 180 deg with the teams swapped, so a red may start holding the ball
+#     (Spawn.red_holder). (Austin Beinder)
 # ==============================================================================
 """Reference spawn sampler (design #17, ICD §8-§9).
 
@@ -68,6 +71,16 @@ are at least ``min_clearance`` apart; every red is at least
 ``min_red_ball_dist`` (> possession radius) from the ball, so no reset starts
 with red possession or an unavoidable instant loss.
 
+``mirror_share`` (soccer only, n_blue = n_red, 2026-12-05, docs/self_play_plan.md §4.1): the
+share of resets whose spawn, drawn as above, is then rotated 180 degrees about the centre spot
+with the teams swapped: blue i starts where red i would have, mirrored, and the other way round.
+A blue holder becomes a red holder (``Spawn.red_holder``). So every start the options describe is
+as likely from red's side as from blue's, which self-play needs. A mirrored kickoff layout reports
+the start type of its mirror image from blue's side (red on the ball <-> blue on the ball;
+``kickoff_red_upfield`` becomes ``kickoff_blue``); a mirrored possession start reports
+``free_ball`` (no blue holds the ball), and ``Spawn.mirrored`` is True. With 0 the draws are
+exactly the same as before the option existed (the coin is drawn last, and only when it's on).
+
 ``max_ball_dist`` (free-ball starts only, 2026-11-07): if > 0, the ball spawns
 uniformly in a disc of that radius around a random blue player, instead of
 anywhere on the field. Small values make the start easy (the ball is right
@@ -96,7 +109,8 @@ RESET_OPTION_KEYS = frozenset(
      "catch_start_mix",  # AI GENERATED (2026-11-11)
      # AI GENERATED (2026-11-24): soccer kickoff layouts
      "soccer_start_mix", "ball_spot_weights", "red_ball_share", "near_ball_dist",
-     "opponent_ball_dist", "upfield_share"}
+     "opponent_ball_dist", "upfield_share",
+     "mirror_share"}  # AI GENERATED (2026-12-05)
 )
 ### AI GENERATED (2026-11-24: soccer kickoff layouts)
 START_KICKOFF_BLUE = "kickoff_blue"  # a blue is nearest the loose ball
@@ -113,6 +127,35 @@ class Spawn:
     red_pos: tuple[tuple[float, float], ...]
     ball_pos: tuple[float, float]
     holder: int | None  # index of the blue holding the ball (possession starts only)
+    ### AI GENERATED (2026-12-05: mirror_share)
+    red_holder: int | None = None  # index of the red holding the ball (a mirrored possession start)
+    mirrored: bool = False  # rotated 180 deg with the teams swapped
+    ### END AI GENERATED
+
+
+### AI GENERATED (2026-12-05: mirror_share)
+# A mirrored kickoff layout's start type, from blue's side
+_MIRRORED_START_TYPE = {START_KICKOFF_BLUE: START_KICKOFF_RED,
+                        START_KICKOFF_RED: START_KICKOFF_BLUE,
+                        START_KICKOFF_RED_UPFIELD: START_KICKOFF_BLUE,
+                        START_POSSESSION: START_FREE_BALL}
+
+
+def mirror_spawn(sp: Spawn) -> Spawn:
+    """The spawn rotated 180 deg about the centre spot with the teams swapped (needs as many
+    blues as reds). Its own inverse, up to the start type and the ``mirrored`` flag."""
+    if len(sp.blue_pos) != len(sp.red_pos):
+        raise ValueError(f"mirroring a spawn needs n_blue = n_red, got {len(sp.blue_pos)} and "
+                         f"{len(sp.red_pos)}")
+
+    def neg(points):
+        return tuple((-x, -y) for x, y in points)
+
+    return Spawn(start_type=_MIRRORED_START_TYPE.get(sp.start_type, sp.start_type),
+                 blue_pos=neg(sp.red_pos), red_pos=neg(sp.blue_pos),
+                 ball_pos=(-sp.ball_pos[0], -sp.ball_pos[1]),
+                 holder=sp.red_holder, red_holder=sp.holder, mirrored=not sp.mirrored)
+### END AI GENERATED
 
 
 def sample_spawn(
@@ -137,6 +180,25 @@ def sample_spawn(
     Raises ``ValueError`` for bad options and ``RuntimeError`` if the constraints
     can't be met (e.g. too many players for the field).
     """
+    ### AI GENERATED (2026-12-05: mirror_share, drawn after everything else)
+    sp = _sample_spawn(rng, scenario=scenario, n_blue=n_blue, n_red=n_red, field_size=field_size,
+                       player_radius=player_radius, possession_radius=possession_radius,
+                       options=options, max_tries=max_tries, soccer_speeds=soccer_speeds)
+    share = float(options["mirror_share"])
+    if not 0.0 <= share <= 1.0:
+        raise ValueError(f"mirror_share must be in [0, 1], got {share}")
+    if share > 0 and (scenario != "soccer" or n_blue != n_red):
+        raise ValueError(f"mirror_share needs the soccer scenario and n_blue = n_red, got "
+                         f"{scenario!r} with {n_blue} blue and {n_red} red")
+    if share > 0 and rng.random() < share:
+        return mirror_spawn(sp)
+    return sp
+
+
+def _sample_spawn(rng, *, scenario, n_blue, n_red, field_size, player_radius, possession_radius,
+                  options, max_tries, soccer_speeds) -> Spawn:
+    """``sample_spawn`` before the mirror (2026-12-05: was its body)."""
+    ### END AI GENERATED
     unknown = set(options) - RESET_OPTION_KEYS
     missing = RESET_OPTION_KEYS - set(options)
     if unknown or missing:

@@ -27,6 +27,9 @@
 #   - 2026-11-28: Repaired this header after the soccer merges (the older
 #     entries had come back above the first one, in their pre-11-25 form).
 #     Usage entries put in date order.
+#   - 2026-12-05: parse_actions takes with_red, and parse_red_actions reads a learned
+#     red's actions (soccer self-play, docs/self_play_plan.md); the per-team checks
+#     moved into _parse_team. The mock itself is unchanged. (Austin Beinder)
 # ==============================================================================
 """Kinematic 2D mock of the keep-away env, implementing ``docs/ICD.md`` (v0.2).
 
@@ -275,34 +278,54 @@ class MockEnv:
 
 
 ### AI GENERATED (moved out of MockEnv so the PyBullet adapter can share it)
-def parse_actions(actions: Any, n_blue: int) -> tuple[np.ndarray, list[int], np.ndarray]:
-    """Validate actions strictly (ICD §6); return capped move vectors, triggers and raw kick
+def parse_actions(actions: Any, n_blue: int,
+                  with_red: bool = False) -> tuple[np.ndarray, list[int], np.ndarray]:
+    """Validate actions strictly (ICD §6); return blue's capped move vectors, triggers and raw kick
     vectors [n_blue, 2] (the env applies the kick speed cap, ICD §6).
 
     Shared by every ICD env (the mock and the PyBullet adapter) so they reject the same inputs.
+    ``with_red`` (2026-12-05, soccer with a learned red): the actions must also have a "red" list;
+    ``parse_red_actions`` reads it.
     """
     if not isinstance(actions, dict):
         raise TypeError(f"actions must be a dict, got {type(actions).__name__}")
-    if set(actions) != {"blue"}:
+    ### AI GENERATED (2026-12-05: a learned red's actions)
+    if with_red:
+        if set(actions) != {"blue", "red"}:
+            raise ValueError(f"actions must have exactly the keys 'blue' and 'red' (red_policy "
+                             f"'learned'), got {sorted(actions)}")
+    ### END AI GENERATED
+    elif set(actions) != {"blue"}:
         raise ValueError(f"actions must have exactly the key 'blue', got {sorted(actions)}")
-    blue = actions["blue"]
-    if not isinstance(blue, list):
-        raise TypeError(f"actions['blue'] must be a list, got {type(blue).__name__}")
-    if len(blue) != n_blue:
-        raise ValueError(f"actions['blue'] must have {n_blue} entries, got {len(blue)}")
-    move = np.zeros((n_blue, 2))
-    kick_vecs = np.zeros((n_blue, 2))  # 2026-11-07
+    return _parse_team(actions["blue"], n_blue, "blue")  # AI GENERATED (2026-12-05: per team)
+
+
+def parse_red_actions(actions: dict, n_red: int) -> tuple[np.ndarray, list[int], np.ndarray]:
+    """2026-12-05: a learned red's actions (``actions["red"]``, ICD §6), validated like blue's;
+    red has no call. Call after ``parse_actions(..., with_red=True)``."""
+    return _parse_team(actions["red"], n_red, "red", allow_call=False)
+
+
+def _parse_team(entries: Any, n: int, team: str,
+                allow_call: bool = True) -> tuple[np.ndarray, list[int], np.ndarray]:
+    """One team's action list (2026-12-05: was the body of parse_actions, blue only)."""
+    if not isinstance(entries, list):
+        raise TypeError(f"actions['{team}'] must be a list, got {type(entries).__name__}")
+    if len(entries) != n:
+        raise ValueError(f"actions['{team}'] must have {n} entries, got {len(entries)}")
+    move = np.zeros((n, 2))
+    kick_vecs = np.zeros((n, 2))  # 2026-11-07
     triggers = []
-    for i, a in enumerate(blue):
-        where = f"actions['blue'][{i}]"
+    keys = {"move", "kick_trigger", "kick_vec"}
+    for i, a in enumerate(entries):
+        where = f"actions['{team}'][{i}]"
         if not isinstance(a, dict):
             raise TypeError(f"{where} must be a dict")
         # AI GENERATED (call)
-        if not ({"move", "kick_trigger", "kick_vec"}
-                <= set(a) <= {"move", "kick_trigger", "kick_vec", "call"}):
+        if not keys <= set(a) <= (keys | {"call"} if allow_call else keys):
             raise ValueError(
-                f"{where} must have keys move, kick_trigger, kick_vec (and optionally call); "
-                f"got {sorted(a)}"
+                f"{where} must have keys move, kick_trigger, kick_vec"
+                f"{' (and optionally call)' if allow_call else ''}; got {sorted(a)}"
             )
         ### AI GENERATED (2026-11-13: the optional call, ICD §6)
         if "call" in a and (type(a["call"]) is not int or a["call"] not in (0, 1)):

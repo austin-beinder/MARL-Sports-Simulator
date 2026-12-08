@@ -52,6 +52,14 @@
 #   - 2026-11-25: Citation cleanup (backlog task 9): one Usage entry per PR,
 #     oldest first; no behaviour change.
 #   - 2026-11-28: Usage entries put in date order; no behaviour change.
+#   - 2026-12-05: Self-play (rl.self_play, docs/self_play_plan.md): the
+#     opponent pool (seeded with the starting actor, a snapshot every
+#     snapshot_every iterations), train.csv columns per opponent kind, and
+#     eval.csv head-to-head columns against the starting actor and a lagged
+#     snapshot. Shared self-play: the advantage and critic diagnostics count
+#     the rows that train, and red_rows_trained logs their share of red's
+#     rows. Fouls (docs/foul_plan.md): the foul columns in train.csv and in
+#     eval.csv's head-to-head games. (Austin Beinder)
 # ==============================================================================
 """Training loop (walk-through steps 0-6) and its command-line entry point.
 
@@ -90,6 +98,7 @@ import torch
 from marl.common.config import Config, config_to_dict, load_config, with_overrides
 from marl.envs import make_env  # AI GENERATED
 # AI GENERATED (load_checkpoint, warm_start)
+from marl.rl.buffer import valid_rows  # AI GENERATED (2026-12-05)
 from marl.rl.checkpoint import load_checkpoint, save_checkpoint, warm_start
 from marl.rl.eval_worker import make_evaluator  # AI GENERATED
 from marl.rl.evaluate import summarize
@@ -98,6 +107,7 @@ from marl.rl.networks import Actor, Critic, seeded_networks
 from marl.rl.ppo import PPOUpdater, explained_variance
 from marl.rl.reward import RewardModule
 from marl.rl.rollout import Featurizer, RolloutCollector, make_buffer
+from marl.rl.self_play import OpponentPool, by_opponent  # AI GENERATED (2026-12-05)
 
 RUN_FILES = frozenset({"config.json", "train.csv", "eval.csv", "checkpoints"})
 
@@ -152,7 +162,9 @@ def train(
 
     # Tiny networks: one thread is faster, and parallel seed runs don't fight over cores.
     torch.set_num_threads(1)
-    env_seq, shuffle_seq = np.random.SeedSequence(cfg.run.seed).spawn(2)
+    # AI GENERATED (2026-12-05: a third stream, the self-play opponent draw; spawn(3)'s first two
+    # children are spawn(2)'s, so runs without self-play draw exactly as before)
+    env_seq, shuffle_seq, opponent_seq = np.random.SeedSequence(cfg.run.seed).spawn(3)
 
     featurizer = Featurizer(cfg)
     # Seeds torch with run.seed: network init, then training-time sampling continues from there.
@@ -160,7 +172,14 @@ def train(
     reward_fn = RewardModule(cfg)
     ### AI GENERATED
     train_env = make_env(cfg, render=render, print_collisions=print_collisions)
-    collector = RolloutCollector(train_env, cfg, actor, critic, reward_fn, np.random.default_rng(env_seq))
+    ### AI GENERATED (2026-12-05: self-play's opponent pool, filled after the warm start below)
+    self_play = cfg.rl.self_play.mode != "off"
+    pool = OpponentPool(cfg, actor) if self_play else None
+    collector = RolloutCollector(train_env, cfg, actor, critic, reward_fn,
+                                 np.random.default_rng(env_seq), pool=pool,
+                                 opponent_rng=np.random.default_rng(opponent_seq) if self_play
+                                 else None)
+    ### END AI GENERATED
     # Never the training env: it is mid-episode between rollouts. A second env, with its own
     # simulation for PyBullet, in this process.
     evaluator = make_evaluator(cfg, featurizer, reward_fn)
@@ -173,6 +192,7 @@ def train(
     T = cfg.rl.ppo.rollout_steps
     n_iters = cfg.run.total_steps // T
     by_start = cfg.shared.scenario == "soccer"  # AI GENERATED (2026-11-24): win / loss per start type
+    fouls = cfg.shared.soccer.fouls  # AI GENERATED (2026-12-05): the foul columns
     log(
         f"[train] env={cfg.run.env} scenario={cfg.shared.scenario} {cfg.shared.n_blue}v{cfg.shared.n_red} "  # AI GENERATED (env=)
         f"critic={cfg.rl.critic_input} gamma={cfg.gamma:.4f} seed={cfg.run.seed} "
@@ -199,6 +219,14 @@ def train(
                        else " (actor only: the critic starts fresh for the new task/reward)")
         log(f"[train] warm start from {init_from}{teams}{critic_note}{fresh}")
     ### END AI GENERATED
+    ### AI GENERATED (2026-12-05)
+    if pool is not None:
+        pool.add(actor, 0)  # the starting actor: the first opponent, and the head-to-head anchor
+        sp = cfg.rl.self_play
+        log(f"[train] self-play ({sp.mode}): {sp.latest_share:.0%} latest, "
+            f"{sp.scripted_share:.0%} scripted {sp.scripted_policy}, the rest from a pool "
+            f"(a snapshot every {sp.snapshot_every} iterations, newest {sp.pool_size} kept)")
+    ### END AI GENERATED
 
     ### AI GENERATED (try/finally so the evaluation worker always shuts down)
     try:
@@ -210,8 +238,21 @@ def train(
                     "iteration": iteration,
                     "env_steps": iteration * T,
                     "mode": "deterministic" if deterministic else "stochastic",
-                    **summarize(records, by_start=by_start),  # AI GENERATED (2026-11-24: by_start)
+                    # AI GENERATED (2026-11-24: by_start; 2026-12-05: fouls)
+                    **summarize(records, by_start=by_start, fouls=fouls),
                 }
+                ### AI GENERATED (2026-12-05: self-play head-to-head, both on half-mirrored starts)
+                if pool is not None:
+                    lagged = pool.lagged(iteration)
+                    for name, opponent in (("start", pool.start), ("lag", lagged)):
+                        rates = summarize(evaluator.head_to_head(actor, opponent.actor,
+                                                                 deterministic), fouls=fouls)
+                        # AI GENERATED (2026-12-05: and, with fouls, blue's and the contact)
+                        for key in ("win_rate", "loss_rate", "draw_rate") + (
+                                ("fouls_blue", "teammate_fouls_blue", "contact_share") if fouls else ()):
+                            row[f"{key}_vs_{name}"] = rates[key]
+                    row["lag_iteration"] = lagged.iteration
+                ### END AI GENERATED
                 eval_log.log(row)
                 log(_eval_line(row))
                 return row
@@ -245,6 +286,12 @@ def train(
                 if reward_fn.call_coef > 0:
                     buf.compute_call_advantages()  # AI GENERATED
                 reward_mean = float(buf.rewards.mean())
+                ### AI GENERATED (2026-12-05: shared self-play: only the rows that train)
+                advantages, values, returns = buf.advantages, buf.values, buf.returns
+                if buf.n_blue < buf.n_agents:
+                    advantages, values, returns = (valid_rows(buf, x)
+                                                   for x in (advantages, values, returns))
+                ### END AI GENERATED
                 pre = {
                     "reward_mean": reward_mean,
                     "reward_mean_unscaled": reward_mean / reward_fn.scale,
@@ -253,9 +300,11 @@ def train(
                     "reward_shaping_mean_unscaled": stats.mean_shaping,
                     "commanded_speed": stats.mean_commanded_speed,
                     "kicks_per_step": stats.kicks_per_step,  # AI GENERATED (0 without kick heads)
-                    "adv_std_raw": float(buf.advantages.std()),  # before per-minibatch normalization (#23)
-                    "explained_variance": explained_variance(buf.values, buf.returns),
+                    "adv_std_raw": float(advantages.std()),  # before per-minibatch normalization (#23)
+                    "explained_variance": explained_variance(values, returns),
                 }
+                if buf.n_blue < buf.n_agents:  # AI GENERATED (2026-12-05)
+                    pre["red_rows_trained"] = float(buf.valid[:, buf.n_blue:].mean())
                 ### AI GENERATED (2026-11-24: rl.ppo.lr_decay; the column only when it decays)
                 if cfg.rl.ppo.lr_decay == "linear":
                     lr = cfg.rl.ppo.lr * (1.0 - (it - 1) / n_iters)  # lr at it 1, lr / n_iters last
@@ -267,14 +316,21 @@ def train(
                     "iteration": it,
                     "env_steps": it * T,
                     # AI GENERATED (2026-11-24: by_start)
-                    **{f"ep_{k}": v for k, v in summarize(stats.episodes, by_start).items()},
+                    **{f"ep_{k}": v for k, v
+                       in summarize(stats.episodes, by_start, fouls).items()},  # fouls: 2026-12-05
                     **pre,
                     **upd,
                     **cur,  # AI GENERATED (curriculum columns)
+                    # AI GENERATED (2026-12-05: self-play, the episodes' results per opponent kind)
+                    **({f"ep_{k}": v for k, v in by_opponent(stats.episodes).items()}
+                       if pool is not None else {}),
                     "sps": T / (time.perf_counter() - t0),
                     "wall_time_s": time.perf_counter() - start,
                 }
                 train_log.log(row)
+                # AI GENERATED (2026-12-05: self-play's pool grows)
+                if pool is not None and it % cfg.rl.self_play.snapshot_every == 0:
+                    pool.add(actor, it)
                 done = curriculum is not None and curriculum.finished  # AI GENERATED
                 log(_train_line(row, n_iters))
                 if it % cfg.run.eval_every == 0 or it == n_iters or done:  # AI GENERATED (or done)

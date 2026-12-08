@@ -14,6 +14,7 @@
 #   - 2026-11-25: Citation cleanup (backlog task 9): dropped the Prompt summary
 #     and Human review lines; one Usage entry per PR, oldest first; no behaviour
 #     change. (JC Stinson III)
+#   - 2026-12-05: InProcessEvaluator.head_to_head (self-play).
 # ==============================================================================
 ### AI GENERATED
 """The training loop's evaluator.
@@ -44,7 +45,7 @@ import torch
 
 from marl.common.config import Config, config_from_dict, config_to_dict
 from marl.envs import make_env
-from marl.rl.evaluate import evaluate_actor
+from marl.rl.evaluate import evaluate_actor, evaluate_head_to_head  # AI GENERATED (2026-12-05)
 from marl.rl.networks import Actor, build_networks
 from marl.rl.reward import RewardModule
 from marl.rl.rollout import EpisodeRecord, Featurizer
@@ -59,6 +60,14 @@ class InProcessEvaluator:
 
     def __call__(self, actor: Actor, deterministic: bool) -> list[EpisodeRecord]:
         return evaluate_actor(self.env, self.cfg, actor, self.featurizer, self.reward_fn, deterministic)
+
+    ### AI GENERATED (2026-12-05: self-play)
+    def head_to_head(self, actor: Actor, opponent: Actor,
+                     deterministic: bool = False) -> list[EpisodeRecord]:
+        """``actor`` as blue against ``opponent`` as red (evaluate_head_to_head)."""
+        return evaluate_head_to_head(self.env, self.cfg, actor, opponent, self.featurizer,
+                                     self.reward_fn, deterministic)
+    ### END AI GENERATED
 
     def close(self) -> None:
         close = getattr(self.env, "close", None)  # PyBullet frees its simulation; the mock has nothing to free

@@ -52,6 +52,13 @@
 #     oldest first; folded the function-level citations into this header; no
 #     behaviour change.
 #   - 2026-11-28: Usage entries put in date order; no behaviour change.
+#   - 2026-12-05: Self-play (docs/self_play_plan.md): red_policy "learned" and
+#     shared.start.mirror_share. (Austin Beinder)
+#   - 2026-12-05: The [rl.self_play] table (the opponent pool, plan §4.4) and
+#     its checks; soccer fouls (docs/foul_plan.md): the [shared.soccer] foul
+#     keys, rl.contact_obs and the rl.reward foul values; then
+#     shared.soccer.free_kicks and rl.reward.contact_individual (plan §10.1).
+#     (Austin Beinder)
 # ==============================================================================
 """Configuration schema, TOML loading and validation.
 
@@ -93,8 +100,12 @@ OPTIONS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "obs_mode": (frozenset({"full"}), frozenset({"radius"})),
     "env": (frozenset({"mock", "pybullet"}), frozenset()),  # AI GENERATED
     "new_player_init": (frozenset({"zero", "random"}), frozenset()),  # AI GENERATED (2026-11-12)
-    "red_policy": (frozenset({"chase", "dribble"}), frozenset()),  # AI GENERATED (2026-11-23: soccer)
+    # AI GENERATED (2026-11-23: soccer; "learned" 2026-12-05: self-play)
+    "red_policy": (frozenset({"chase", "dribble", "learned"}), frozenset()),
+    "free_kicks": (frozenset({"always", "possession"}), frozenset()),  # AI GENERATED (2026-12-06)
     "lr_decay": (frozenset({"none", "linear"}), frozenset()),  # AI GENERATED (2026-11-24)
+    # AI GENERATED (2026-12-05): rl.self_play.mode (docs/self_play_plan.md §4.4)
+    "self_play_mode": (frozenset({"off", "frozen", "shared"}), frozenset()),
 }
 
 # Reward term names (#14). The registry in marl/rl/reward.py must match these
@@ -174,6 +185,10 @@ class StartConfig:
     # still able to get back to its goal mouth before red could carry the ball in
     upfield_share: float = 0.5
     ### END AI GENERATED
+    # AI GENERATED (2026-12-05, soccer self-play, n_blue = n_red): the share of resets whose spawn
+    # is rotated 180 deg with the teams swapped, so every start is as likely from either side.
+    # 0 = the usual starts, drawn exactly as before the option existed.
+    mirror_share: float = 0.0
 
     def to_reset_options(self) -> dict[str, Any]:
         return dataclasses.asdict(self)
@@ -191,10 +206,30 @@ class SoccerShared:
     goal_depth: float = 0.5  # m, how far the pocket goes back behind the goal line
     # Red's fixed policy (pybulletGame.SoccerConfig.red_policy, docs/red_dribble_plan.md): "chase"
     # the ball, or "dribble": a red with the ball carries it into blue's goal, the others chase it.
+    # 2026-12-05: or "learned" (self-play, docs/self_play_plan.md): red is driven by the RL side
+    # (actions["red"], ICD §6) and moves under blue's speed rules; red_max_speed and
+    # red_carry_speed_factor then apply only to episodes that hand red back to "dribble".
     red_policy: str = "chase"
     # 2026-11-24: a red carrying the ball moves at red_max_speed x this (1.0: no slower than
     # without it). 0.75 with red_max_speed 2.0 is blue's own 1.5 m/s carry, so blue can catch it.
     red_carry_speed_factor: float = 1.0
+    ### AI GENERATED (2026-12-05: fouls, docs/foul_plan.md; pybulletGame.SoccerConfig has the rules)
+    # Only in self-play games (red_policy = "learned"); a game against a scripted red calls none.
+    # A blue and a red in contact for foul_time s foul: the harder pusher, or when it's even the
+    # one without the ball (both if neither has it). One player's foul is a free kick for the
+    # other; rl.reward.foul_value prices it.
+    fouls: bool = False
+    teammate_fouls: bool = False  # two teammates in contact that long foul too
+    foul_time: float = 1.0  # s
+    foul_grace: float = 0.1  # s a contact may drop out without ending
+    push_margin: float = 0.2  # m/s: pushes this close are even
+    free_kick_distance: float = 2.0  # m: the fouled player's opponents are moved out to this
+    foul_separation: float = 1.0  # m: offsetting and teammate fouls move the two this far apart
+    # 2026-12-06 (docs/foul_plan.md §10.1): which one-player fouls between opponents are free
+    # kicks: "always", or "possession": only if the fouled player's team had the ball when the
+    # contact began, or the fouler holds it (the others move the two apart)
+    free_kicks: str = "always"
+    ### END AI GENERATED
 ### END AI GENERATED
 
 
@@ -255,6 +290,16 @@ class RewardConfig:
     # as a fraction of a pass to anyone else (1 = no difference)
     return_pass_factor: float = 1.0
     ### END AI GENERATED
+    ### AI GENERATED (2026-12-05: soccer fouls, docs/foul_plan.md; only shared.soccer.fouls calls any)
+    # The goal reward's price of a foul, in goals (zero-sum: the other team gets it)...
+    foul_value: float = 0.25
+    teammate_foul_value: float = 0.2  # ...of two teammates fouling each other
+    # charged to the fouling player alone, in goals, on top of the team's price
+    foul_individual: float = 0.25
+    # 2026-12-06: charged to both players of every called foul's contact, in goals (on top of
+    # foul_individual for the one at fault), so the player leaned on pays for lingering too
+    contact_individual: float = 0.0
+    ### END AI GENERATED
 
 
 @dataclass(frozen=True)
@@ -274,6 +319,29 @@ class PPOConfig:
     # AI GENERATED (2026-11-24): "linear" anneals both optimizers' lr from lr at the first
     # iteration to 0 at the end of the run (CleanRL's anneal_lr); "none" keeps it constant.
     lr_decay: str = "none"
+
+
+### AI GENERATED (2026-12-05)
+@dataclass(frozen=True)
+class SelfPlayConfig:
+    """Soccer self-play (docs/self_play_plan.md §4.4): red is a learned policy too, the blue actor
+    seen through the mirror (marl/rl/self_play.py), against an opponent drawn per episode."""
+
+    # "off": red is the env's scripted policy. "frozen": red is a copy of the actor (the latest,
+    # or a pool snapshot) and only blue's experience trains. "shared": as frozen, and when red is
+    # the latest actor its experience trains the same network too (one network for both teams).
+    mode: str = "off"
+    latest_share: float = 0.8  # episodes against the current actor (OpenAI Five's 80%)
+    scripted_share: float = 0.05  # episodes against the scripted red (scripted_policy)
+    snapshot_every: int = 10  # PPO iterations between snapshots added to the pool
+    pool_size: int = 50  # the newest snapshots kept (the stage's first actor is always kept)
+    # Bansal et al.'s delta: a pool opponent is drawn uniformly from the newest pool_recent
+    # fraction of the pool (1.0 = the whole pool)
+    pool_recent: float = 0.5
+    scripted_policy: str = "dribble"  # red's policy in scripted episodes and in eval.csv
+    # Head-to-head evaluation: also play the actor from about this many PPO iterations back
+    eval_lag: int = 50
+### END AI GENERATED
 
 
 @dataclass(frozen=True)
@@ -302,8 +370,12 @@ class RLConfig:
     # (2026-11-14: the call head alone, per blue, not the team reward).
     call_enabled: bool = False
     ### END AI GENERATED
+    # AI GENERATED (2026-12-05, docs/foul_plan.md §4.3): each player sees its contact time with
+    # every opponent (and teammate) over foul_time, and the critic each player's longest
+    contact_obs: bool = False
     reward: RewardConfig = field(default_factory=RewardConfig)
     ppo: PPOConfig = field(default_factory=PPOConfig)
+    self_play: SelfPlayConfig = field(default_factory=SelfPlayConfig)  # AI GENERATED (2026-12-05)
 
 
 @dataclass(frozen=True)
@@ -550,6 +622,26 @@ def _validate_shared(s: SharedConfig) -> None:
              "shared.start.opponent_ball_dist must be > near_ball_dist")
     _require(0.0 <= st.upfield_share <= 1.0, "shared.start.upfield_share must be in [0, 1]")
     ### END AI GENERATED
+    ### AI GENERATED (2026-12-05: self-play)
+    _require(0.0 <= st.mirror_share <= 1.0, "shared.start.mirror_share must be in [0, 1]")
+    _require(st.mirror_share == 0 or (s.scenario == "soccer" and s.n_blue == s.n_red),
+             "shared.start.mirror_share needs the soccer scenario and n_blue = n_red")
+    _require(s.soccer.red_policy != "learned" or s.scenario == "soccer",
+             "shared.soccer.red_policy = 'learned' needs the soccer scenario")
+    ### END AI GENERATED
+    ### AI GENERATED (2026-12-05: fouls)
+    so = s.soccer
+    _require(not so.fouls or so.red_policy == "learned",
+             "shared.soccer.fouls needs red_policy = 'learned' (fouls are for self-play only)")
+    _require(not so.teammate_fouls or so.fouls, "shared.soccer.teammate_fouls needs fouls")
+    _require(so.foul_time > 0, "shared.soccer.foul_time must be > 0")
+    _require(0 <= so.foul_grace < so.foul_time, "shared.soccer.foul_grace must be in [0, foul_time)")
+    _require(so.push_margin >= 0, "shared.soccer.push_margin must be >= 0")
+    _require(so.free_kick_distance > 2 * s.player_radius,
+             "shared.soccer.free_kick_distance must exceed the player diameter")
+    _require(so.foul_separation > 0, "shared.soccer.foul_separation must be > 0")
+    _check_option("free_kicks", so.free_kicks)  # 2026-12-06
+    ### END AI GENERATED
 
 
 def _validate_rl(cfg: Config) -> None:
@@ -610,6 +702,13 @@ def _validate_rl(cfg: Config) -> None:
              or not any(t.name == "pbrs_ball_to_goal" and t.enabled for t in rw.shaping),
              "the pbrs_ball_to_goal shaping term needs the soccer scenario")
 
+    _validate_self_play(cfg)  # AI GENERATED (2026-12-05)
+    ### AI GENERATED (2026-12-05: fouls)
+    _require(not rl.contact_obs or s.soccer.fouls, "rl.contact_obs needs shared.soccer.fouls")
+    for name in ("foul_value", "teammate_foul_value", "foul_individual", "contact_individual"):
+        _require(getattr(rw, name) >= 0, f"rl.reward.{name} must be >= 0")
+    ### END AI GENERATED
+
     p = rl.ppo
     for name in ("rollout_steps", "num_minibatches", "update_epochs"):
         _require(getattr(p, name) >= 1, f"rl.ppo.{name} must be >= 1")
@@ -625,6 +724,34 @@ def _validate_rl(cfg: Config) -> None:
     _require(p.ent_coef >= 0, "rl.ppo.ent_coef must be >= 0")
     _check_option("lr_decay", p.lr_decay)  # AI GENERATED (2026-11-24)
     _require(len(p.hidden_sizes) >= 1 and all(h >= 1 for h in p.hidden_sizes), "rl.ppo.hidden_sizes must be positive")
+
+
+### AI GENERATED (2026-12-05)
+def _validate_self_play(cfg: Config) -> None:
+    """rl.self_play (docs/self_play_plan.md): soccer, a learned red, mirrored views."""
+    sp, s, rl = cfg.rl.self_play, cfg.shared, cfg.rl
+    _check_option("self_play_mode", sp.mode)
+    learned = s.soccer.red_policy == "learned"
+    _require(learned == (sp.mode != "off"),
+             "shared.soccer.red_policy = 'learned' and rl.self_play.mode != 'off' go together "
+             "(only self-play sends red's actions)")
+    if sp.mode == "off":
+        return
+    _require(s.scenario == "soccer", "rl.self_play needs the soccer scenario")
+    _require(s.n_blue == s.n_red, "rl.self_play needs n_blue = n_red (one network for both teams)")
+    _require(not rl.passer_obs and not rl.call_enabled,
+             "rl.self_play can't use rl.passer_obs or rl.call_enabled (the env has no red passer "
+             "or calls to mirror)")
+    _require(0.0 <= sp.latest_share <= 1.0 and 0.0 <= sp.scripted_share <= 1.0
+             and sp.latest_share + sp.scripted_share <= 1.0,
+             "rl.self_play.latest_share and scripted_share must be in [0, 1], summing to <= 1")
+    _require(sp.snapshot_every >= 1, "rl.self_play.snapshot_every must be >= 1")
+    _require(sp.pool_size >= 1, "rl.self_play.pool_size must be >= 1")
+    _require(0.0 < sp.pool_recent <= 1.0, "rl.self_play.pool_recent must be in (0, 1]")
+    _require(sp.scripted_policy in ("chase", "dribble"),
+             "rl.self_play.scripted_policy must be 'chase' or 'dribble'")
+    _require(sp.eval_lag >= 1, "rl.self_play.eval_lag must be >= 1")
+### END AI GENERATED
 
 
 def _validate_run(cfg: Config) -> None:

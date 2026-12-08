@@ -16,6 +16,8 @@
 #   - 2026-11-25: Unused unpacked values replaced with _ (pylint cleanup,
 #     backlog task 13). Citation cleanup (backlog task 9): one Usage entry per
 #     PR, oldest first; added the module docstring; no behaviour change.
+#   - 2026-12-05: ... and the mirror_share option (tested in
+#     tests/test_self_play.py). (Austin Beinder)
 # ==============================================================================
 """Tests for the spawn sampler (marl/common/spawn.py).
 
@@ -133,7 +135,8 @@ def test_infeasible_constraints_raise():
                      # AI GENERATED (2026-11-24): soccer kickoff layouts (off)
                      "soccer_start_mix": 0.0, "ball_spot_weights": (1.0, 1.0, 1.0),
                      "red_ball_share": 0.5, "near_ball_dist": 1.0, "opponent_ball_dist": 3.0,
-                     "upfield_share": 0.5},
+                     "upfield_share": 0.5,
+                     "mirror_share": 0.0},  # AI GENERATED (2026-12-05)
             max_tries=200,
         )
 

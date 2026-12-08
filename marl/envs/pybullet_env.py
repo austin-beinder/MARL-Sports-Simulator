@@ -37,6 +37,10 @@
 #     the 11-24 one back, a repeat dropped) and a second, identical SCENARIOS
 #     removed; no behaviour change.
 #     Usage entries put in date order. (JC Stinson III)
+#   - 2026-12-05: Self-play hooks (docs/self_play_plan.md §4.1): actions["red"]
+#     for a learned red (kicks too, as ("red", j) kick events), a red ball
+#     holder at reset, and mirrored spawns (shared.start.mirror_share); a red
+#     kick never counts as a blue's in the passer tracking. (Austin Beinder)
 # ==============================================================================
 ### AI GENERATED
 """ICD adapter around the PyBullet keep-away game (``pybulletGame.KeepAwayEnv``).
@@ -81,7 +85,8 @@ import numpy as np
 # AI GENERATED (drill sets)
 from marl.common.config import FROZEN_SCENARIOS, PASS_PRACTICE_SCENARIOS, SharedConfig
 from marl.common.spawn import KICKOFF_START_TYPES, RESET_OPTION_KEYS, sample_spawn
-from marl.envs.mock_env import parse_actions, parse_calls  # AI GENERATED (2026-11-13: parse_calls)
+# AI GENERATED (2026-11-13: parse_calls; 2026-12-05: parse_red_actions)
+from marl.envs.mock_env import parse_actions, parse_calls, parse_red_actions
 from pybulletGame import Entity, KeepAwayConfig, KeepAwayEnv
 
 _UNSET = object()
@@ -167,17 +172,19 @@ class PyBulletEnv:
             possession_radius=self.cfg.possession_radius,
             options=opts,
             ### AI GENERATED (2026-11-24): a kickoff layout's upfield blues must get back in time
-            soccer_speeds=(self.cfg.max_speed * self.cfg.free_speed_factor, self.cfg.red_max_speed,
-                           self.cfg.red_max_speed * self.cfg.soccer.red_carry_speed_factor),
+            soccer_speeds=self._soccer_speeds(),  # AI GENERATED (2026-12-05: was inline)
         )
         self._seed = seed  # seeds the steal roll in Ball, so episodes replay exactly
-        self._place(sp.blue_pos, sp.red_pos, sp.ball_pos, sp.holder)
+        # AI GENERATED (2026-12-05: red_holder, a mirrored possession start)
+        self._place(sp.blue_pos, sp.red_pos, sp.ball_pos, sp.holder, red_holder=sp.red_holder)
         self._step = 0
         s = self._state()
         ### AI GENERATED (2026-11-24): a kickoff layout's start type can't be read off s
         info = self._info([])
         if sp.start_type in KICKOFF_START_TYPES:
             info["start_type"] = sp.start_type
+        if sp.mirrored:  # AI GENERATED (2026-12-05): shared.start.mirror_share
+            info["mirrored"] = True
         ### END AI GENERATED
         # AI GENERATED (2026-11-08)
         if ((self._frozen or self.cfg.scenario in PASS_PRACTICE_SCENARIOS)
@@ -191,7 +198,8 @@ class PyBulletEnv:
     def step(self, actions: dict[str, Any]) -> tuple[dict, bool, bool, dict]:
         if not self._ready:
             raise RuntimeError("call reset() before step(); there is no auto-reset (ICD §4)")
-        move, triggers, kick_vecs = parse_actions(actions, self.n_blue)
+        # AI GENERATED (2026-12-05: with_red, a learned red's actions too)
+        move, triggers, kick_vecs = parse_actions(actions, self.n_blue, with_red=self._red_learned)
         # AI GENERATED (2026-11-13): echoed in s (ICD §5)
         self._calls = parse_calls(actions, self.n_blue)
         # AI GENERATED (2026-11-14): callers turn a brighter blue in the GUI
@@ -203,13 +211,17 @@ class PyBulletEnv:
             move = np.zeros_like(move)
         # ICD §6: release velocity = max_kick_speed * kick_vec / max(1, |kick_vec|). The game
         # applies a kick only if that player holds the ball at the start of the step (ICD §3).
-        kicks = [
-            self.cfg.max_kick_speed * kv / max(1.0, float(np.linalg.norm(kv)))
-            if trig == 1 else None
-            for trig, kv in zip(triggers, kick_vecs)
-        ]
+        kicks = self._kicks(triggers, kick_vecs)  # AI GENERATED (2026-12-05: was inline)
+        ### AI GENERATED (2026-12-05: a learned red moves and kicks like a blue, ICD §6)
+        red = {}
+        if self._red_learned:
+            red_move, red_triggers, red_kick_vecs = parse_red_actions(actions, self.n_red)
+            red = {"red_action": red_move * self.cfg.max_speed,
+                   "red_kicks": self._kicks(red_triggers, red_kick_vecs)}
+        ### END AI GENERATED
 
-        _, _, terminated, _, game_info = self._game.step(move * self.cfg.max_speed, kicks=kicks)
+        _, _, terminated, _, game_info = self._game.step(move * self.cfg.max_speed, kicks=kicks,
+                                                         **red)  # AI GENERATED (2026-12-05: red)
         self._step += 1
         ### AI GENERATED (2026-11-09: pass_practice ends once its kick has played out)
         if self._one_kick:
@@ -229,6 +241,9 @@ class PyBulletEnv:
         # The kick happens before the first physics tick, so its event comes first
         events = [{"type": "kick", "agent": ("blue", i)}
                   for i, kicked in enumerate(kick_applied) if kicked]
+        # AI GENERATED (2026-12-05): a learned red's kicks (one holder, so never both teams')
+        events += [{"type": "kick", "agent": ("red", j)}
+                   for j, kicked in enumerate(game_info.get("red_kicks", [])) if kicked]
         events += [
             {"type": "possession_change", "from": self._holder_id(old), "to": self._holder_id(new)}
             for _, old, new in self._game.possession_events
@@ -236,6 +251,34 @@ class PyBulletEnv:
         events += self._game_events(game_info)  # AI GENERATED (2026-11-23): e.g. soccer's goal
         self._track_passer(events)  # AI GENERATED (2026-11-13)
         return self._state(), bool(terminated), truncated, self._info(events, kick_applied)
+
+    ### AI GENERATED (2026-12-05: self-play hooks; PyBulletSoccerEnv overrides them)
+    @property
+    def _red_learned(self) -> bool:
+        """Whether this episode's red is driven by actions["red"] (soccer's red_policy
+        "learned"). Never in keep-away."""
+        return False
+
+    def _game_options(self) -> dict:
+        """Extra options for the game's reset (soccer: this episode's red policy)."""
+        return {}
+
+    def _soccer_speeds(self) -> tuple[float, float, float]:
+        """(a free blue's, a free red's, a carrying red's speed), m/s, for a kickoff layout's
+        upfield check (2026-11-24). A learned red has blue's speeds."""
+        blue = self.cfg.max_speed * self.cfg.free_speed_factor
+        if self._red_learned:
+            return blue, blue, self.cfg.max_speed * self.cfg.carry_speed_factor
+        return (blue, self.cfg.red_max_speed,
+                self.cfg.red_max_speed * self.cfg.soccer.red_carry_speed_factor)
+
+    def _kicks(self, triggers: list[int], kick_vecs: np.ndarray) -> list:
+        """ICD §6: release velocity = max_kick_speed * kick_vec / max(1, |kick_vec|), or None
+        without the trigger."""
+        return [self.cfg.max_kick_speed * kv / max(1.0, float(np.linalg.norm(kv)))
+                if trig == 1 else None
+                for trig, kv in zip(triggers, kick_vecs)]
+    ### END AI GENERATED
 
     ### AI GENERATED (2026-11-23)
     def _game_events(self, game_info: dict) -> list[dict]:
@@ -252,7 +295,8 @@ class PyBulletEnv:
         kick counts, however short: the RL side's pass rules (minimum distance) don't apply."""
         for event in events:
             if event["type"] == "kick":
-                self._kicked_by = event["agent"][1]
+                # 2026-12-05: a red's kick (self-play) is nobody's pass
+                self._kicked_by = event["agent"][1] if event["agent"][0] == "blue" else None
             elif event["type"] == "possession_change" and event["to"] is not None:
                 team, i = event["to"]
                 if team != "blue" or self._kicked_by is None:
@@ -313,8 +357,10 @@ class PyBulletEnv:
         return self._state()
 
     # --- ICD plumbing -------------------------------------------------------------
-    def _place(self, blue_pos: Any, red_pos: Any, ball_pos: Any, holder: int | None) -> None:
-        """Rebuild the game with these bodies at rest."""
+    def _place(self, blue_pos: Any, red_pos: Any, ball_pos: Any, holder: int | None,
+               red_holder: int | None = None) -> None:  # AI GENERATED (2026-12-05: red_holder)
+        """Rebuild the game with these bodies at rest. ``holder`` is a blue index, ``red_holder``
+        (2026-12-05) a red one; at most one of them is set."""
         options = {
             "blue_positions": [tuple(map(float, xy)) for xy in np.asarray(blue_pos, dtype=float).reshape(self.n_blue, 2)],
             "red_positions": [tuple(map(float, xy)) for xy in np.asarray(red_pos, dtype=float).reshape(self.n_red, 2)],
@@ -322,6 +368,9 @@ class PyBulletEnv:
         }
         if holder is not None:
             options["ball_holder"] = holder
+        if red_holder is not None:  # AI GENERATED (2026-12-05)
+            options["red_ball_holder"] = red_holder
+        options.update(self._game_options())  # AI GENERATED (2026-12-05: soccer's red policy)
         self._game.reset(seed=self._seed, options=options)
         self._ready = True
         # AI GENERATED (2026-11-09): a fresh pass_practice episode has its kick to come
