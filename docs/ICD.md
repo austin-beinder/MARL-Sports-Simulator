@@ -58,8 +58,9 @@ Usage:
     optional actions["red"] for soccer.red_policy = "learned", red kick events,
     the red_policy and mirror_share reset options, and info["mirrored"].
     Fouls (docs/foul_plan.md): each player's contact times in s, foul events,
-    the [shared.soccer] foul keys, then soccer.free_kicks. Decisions by Austin
-    Beinder.
+    the [shared.soccer] foul keys, then soccer.free_kicks; the halfway-line
+    formation reset options (formation_share and its options) and its
+    info["start_type"]. Decisions by Austin Beinder.
 -->
 
 # Gym ↔ RL Layer Interface Control Document (ICD)
@@ -320,7 +321,9 @@ prices fouls (`rl.reward.foul_value`, `teammate_foul_value`, `foul_individual`,
 At `reset`, `events` is empty and `kick_applied` is all False. The episode length (the evaluation
 metric) is `s["step"]` at episode end, in control steps. A soccer reset that drew a kickoff layout
 (2026-11-24) also returns `info["start_type"]`: `"kickoff_blue"`, `"kickoff_red"` or
-`"kickoff_red_upfield"` (it can't be read off `s`); every other reset leaves it out.
+`"kickoff_red_upfield"` (it can't be read off `s`), and one that drew the halfway-line formation
+(2026-12-08) `"formation_blue"` or `"formation_red"` (the team nearer the ball); every other reset
+leaves it out.
 
 **`reset(seed, options)`, where `options` controls the start distribution:**
 
@@ -351,6 +354,14 @@ options = {
     "mirror_share": float,       # soccer, n_blue = n_red: share of resets whose spawn is rotated 180
                                  # deg with the teams swapped (a red may start holding the ball);
                                  # reset's info then has "mirrored": True. 0 = the usual starts
+    # soccer only (2026-12-08): the halfway-line formation (marl/common/spawn.py _formation_spawn)
+    "formation_share": float,    # share of resets lined up like a real kickoff (drawn before
+                                 # soccer_start_mix, which applies to the rest); 0 = the usual starts
+    "formation_distance": float, # each team's line, this far from the halfway line on its own side
+    "formation_spacing": float,  # between teammates in a line, centred on y = 0
+    "formation_ball_offset": float,  # the loose ball, this far from the centre spot toward one
+                                 # team (50/50), whose players are nearer it; < formation_distance
+    "formation_jitter": float,   # every player and the ball move up to this in x and y
     "red_policy": str,           # soccer only, not a [shared.start] key: red's policy for this
                                  # episode ("chase", "dribble" or "learned"); default soccer.red_policy
 }

@@ -9,7 +9,9 @@
 #     against the scripted red (docs/self_play_plan.md §10). Then, after the
 #     first run (docs/foul_plan.md §10.1): free kicks only give back a ball the
 #     fouled team had, and both players of a called foul's contact pay a
-#     quarter goal (rl.reward.contact_individual).
+#     quarter goal (rl.reward.contact_individual). Its training games start in
+#     the halfway-line formation, like the self_play stage's (2026-12-10: 30%
+#     of them, the rest kickoff layouts), with its time cost and lr schedule.
 # ==============================================================================
 # soccer_1v1.toml's self_play stage (shared mode) with two changes:
 #
@@ -67,6 +69,9 @@ new_player_init = "random"  # the contact columns start at the fresh init, not z
 [stage.overrides.rl.reward]
 contact_individual = 0.25   # both players of a called foul's contact; the fouler also pays
                             # foul_individual (0.25)
+time_cost = 0.02            # as in soccer_1v1's self_play (2026-12-10): a full 30 s
+                            # draw costs 0.6 of a goal, so stalling costs something; conceding
+                            # still costs far more
 
 [stage.overrides.rl.self_play]
 mode = "shared"
@@ -74,14 +79,21 @@ latest_share = 0.8
 scripted_share = 0.15       # was 0.05; the pool gets the remaining 5%
 
 [stage.overrides.rl.ppo]
-lr_decay = "linear"
+lr_decay = "linear"         # 3e-4 -> 3e-5 over the first 400k steps, then held as in
+lr_decay_steps = 400_000    # soccer_1v1's self_play, 2026-12-10)
+lr_floor = 0.1
 
 [stage.overrides.run]
 eval_every = 20
 
 [stage.train_start]
-mirror_share = 0.5
-soccer_start_mix = 0.8
-ball_spot_weights = [2, 2, 1]
+formation_share = 0.3       # 30% of training games start like a real kickoff: each team lined up
+                            # across the field 1 m from the halfway line on its own side, the ball
+                            # 0.5 m from the centre spot toward one team (50/50). 2026-12-10: was
+                            # 1.0, and from those even starts few games ended in a goal: by mid-run
+                            # 85-92% were draws and the kicks had nearly stopped
+mirror_share = 0.5          # the rest as before 2026-12-08: two_v_two's kickoff layouts (80% of
+soccer_start_mix = 0.8      # them; the usual starts the other 20%), with half of all starts
+ball_spot_weights = [2, 2, 1]  # mirrored, so every layout is as likely from either side
 red_ball_share = 0.65
 upfield_share = 0.5

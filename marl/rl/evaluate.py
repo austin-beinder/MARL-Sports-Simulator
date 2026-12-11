@@ -36,7 +36,8 @@
 #     config plays the scripted red without one, and evaluate_head_to_head
 #     plays two actors on half-mirrored starts. Fouls (docs/foul_plan.md):
 #     EpisodeRecord.fouls in games with a learned red, and summarize's foul
-#     columns. (Austin Beinder)
+#     columns; summarize(formations=True) adds the halfway-line formation's
+#     start types. (Austin Beinder)
 # ==============================================================================
 """Policy evaluation on fixed seeds (design #17, #23; walk-through steps 0 and 5).
 
@@ -66,7 +67,8 @@ import torch
 
 from marl.common.config import Config
 from marl.common.spawn import (KICKOFF_START_TYPES, START_FREE_BALL,  # AI GENERATED (kickoff)
-                               START_POSSESSION, START_TARGET)
+                               START_POSSESSION, START_TARGET,
+                               FORMATION_START_TYPES, LAYOUT_START_TYPES)  # AI GENERATED
 from marl.rl.actions import actions_from_samples  # AI GENERATED (kick heads too)
 from marl.rl.networks import Actor
 from marl.rl.reward import RewardModule, effective_terminal
@@ -205,12 +207,14 @@ def evaluate_head_to_head(
 
 
 def summarize(records: Sequence[EpisodeRecord], by_start: bool = False,
-              fouls: bool = False) -> dict[str, float]:  # AI GENERATED (2026-12-05: fouls)
+              fouls: bool = False,  # AI GENERATED (2026-12-05: fouls)
+              formations: bool = False) -> dict[str, float]:  # AI GENERATED (2026-12-08)
     """Episode statistics with a FIXED set of keys (CSV columns), NaN where undefined.
     ``by_start`` (2026-11-24, soccer) adds the episode count and win / loss rates of each kickoff
     start type and of the usual starts (``normal``). ``fouls`` (2026-12-05) adds the fouls per
     game by kind and ``contact_share`` (FOUL_KEYS), over the games that call fouls (NaN without
-    any: games against a scripted red call none)."""
+    any: games against a scripted red call none). ``formations`` (2026-12-08, with ``by_start``)
+    adds the halfway-line formation's start types (``normal`` never counts them)."""
     nan = float("nan")
     lengths = np.array([r.length for r in records], dtype=float)
     out: dict[str, float] = {
@@ -234,8 +238,9 @@ def summarize(records: Sequence[EpisodeRecord], by_start: bool = False,
         out[f"len_mean_{st}"] = float(sel.mean()) if len(sel) else nan
     ### AI GENERATED (2026-11-24: soccer kickoff layouts)
     if by_start:
-        for st in ("normal", *KICKOFF_START_TYPES):
-            group = [r for r in records if (r.start_type not in KICKOFF_START_TYPES
+        # 2026-12-08: the formation's columns only in runs that use it
+        for st in ("normal", *KICKOFF_START_TYPES, *(FORMATION_START_TYPES if formations else ())):
+            group = [r for r in records if (r.start_type not in LAYOUT_START_TYPES
                                             if st == "normal" else r.start_type == st)]
             out[f"n_{st}"] = len(group)
             rates = _outcome_rates(group)

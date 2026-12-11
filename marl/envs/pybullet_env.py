@@ -40,7 +40,8 @@
 #   - 2026-12-05: Self-play hooks (docs/self_play_plan.md §4.1): actions["red"]
 #     for a learned red (kicks too, as ("red", j) kick events), a red ball
 #     holder at reset, and mirrored spawns (shared.start.mirror_share); a red
-#     kick never counts as a blue's in the passer tracking. (Austin Beinder)
+#     kick never counts as a blue's in the passer tracking. Reset's info names a
+#     halfway-line formation's start type too. (Austin Beinder)
 # ==============================================================================
 ### AI GENERATED
 """ICD adapter around the PyBullet keep-away game (``pybulletGame.KeepAwayEnv``).
@@ -84,7 +85,7 @@ import numpy as np
 
 # AI GENERATED (drill sets)
 from marl.common.config import FROZEN_SCENARIOS, PASS_PRACTICE_SCENARIOS, SharedConfig
-from marl.common.spawn import KICKOFF_START_TYPES, RESET_OPTION_KEYS, sample_spawn
+from marl.common.spawn import LAYOUT_START_TYPES, RESET_OPTION_KEYS, sample_spawn
 # AI GENERATED (2026-11-13: parse_calls; 2026-12-05: parse_red_actions)
 from marl.envs.mock_env import parse_actions, parse_calls, parse_red_actions
 from pybulletGame import Entity, KeepAwayConfig, KeepAwayEnv
@@ -181,7 +182,7 @@ class PyBulletEnv:
         s = self._state()
         ### AI GENERATED (2026-11-24): a kickoff layout's start type can't be read off s
         info = self._info([])
-        if sp.start_type in KICKOFF_START_TYPES:
+        if sp.start_type in LAYOUT_START_TYPES:  # 2026-12-08: and the halfway-line formation
             info["start_type"] = sp.start_type
         if sp.mirrored:  # AI GENERATED (2026-12-05): shared.start.mirror_share
             info["mirrored"] = True

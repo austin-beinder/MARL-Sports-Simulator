@@ -21,6 +21,7 @@
 #     bit, so == failed on some machines). (JC Stinson III)
 #   - 2026-11-28: ball_potential takes (s, cfg) and reads soccer from the
 #     config (the generic pbrs() term builder, backlog task 18). (JC Stinson III)
+#   - 2026-12-10: Tests for rl.reward.time_cost. (Austin Beinder)
 # ==============================================================================
 ### AI GENERATED
 """The soccer scenario, RL side (the game itself: pybulletGame/tests/soccer_env_test.py)."""
@@ -163,6 +164,31 @@ def test_a_goal_reaches_the_learner_as_plus_or_minus_one(team, total):
     assert parts.base == pytest.approx(total / (1 - cfg.gamma))
     quiet = rf.parts(s, {}, s, False, False, {"events": [], "kick_applied": [False]}, rf.new_episode())
     assert quiet.total == 0.0
+
+
+### AI GENERATED (2026-12-10: rl.reward.time_cost)
+def test_time_cost_charges_every_step_in_goals_per_second():
+    cfg = soccer(rl={"reward": {"base": "goal", "time_cost": 0.02}})
+    rf = RewardModule(cfg)
+    s = state((7.0, 0.0))
+    quiet = rf.parts(s, {}, s, False, False, {"events": [], "kick_applied": [False]},
+                     rf.new_episode())
+    assert quiet.total == pytest.approx(-0.02 * cfg.shared.dt_control)  # in goals, after scale
+    # a 30 s draw costs 0.6 of a goal; a goal still pays a goal, less one step's cost
+    steps = round(30 / cfg.shared.dt_control)
+    assert steps * quiet.total == pytest.approx(-0.6)
+    scored = rf.parts(s, {}, s, True, False, goal_info("blue"), rf.new_episode())
+    assert scored.total == pytest.approx(1.0 + quiet.total)
+
+
+def test_time_cost_checks():
+    # the default horizon is 5 s: 0.2 goals a second, stalled forever, is a goal
+    for bad, match in [(-0.01, ">= 0"), (0.2, "horizon_seconds")]:
+        with pytest.raises(ValueError, match=match):
+            soccer(rl={"reward": {"base": "goal", "time_cost": bad}})
+    with pytest.raises(ValueError, match="needs base"):
+        config_from_dict({"rl": {"reward": {"time_cost": 0.01}}, "run": {"env": "mock"}})
+### END AI GENERATED
 
 
 def test_goal_potential_runs_from_about_minus_one_to_zero():

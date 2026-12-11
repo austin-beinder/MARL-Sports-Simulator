@@ -27,7 +27,9 @@
 #     Usage entries put in date order.
 #   - 2026-12-05: The mirror_share option (soccer self-play): a share of resets
 #     rotated 180 deg with the teams swapped, so a red may start holding the ball
-#     (Spawn.red_holder). (Austin Beinder)
+#     (Spawn.red_holder). Then the halfway-line formation (formation_share and
+#     its options): each team lined up across the field on its own side of the
+#     halfway line, the ball a little toward one team. (Austin Beinder)
 # ==============================================================================
 """Reference spawn sampler (design #17, ICD §8-§9).
 
@@ -71,6 +73,15 @@ are at least ``min_clearance`` apart; every red is at least
 ``min_red_ball_dist`` (> possession radius) from the ball, so no reset starts
 with red possession or an unavoidable instant loss.
 
+``formation_share`` (soccer only, 2026-12-08): the share of resets that start like a real
+kickoff (``_formation_spawn``): each team lined up across the field ``formation_distance`` from
+the halfway line on its own side (blues west, reds east), ``formation_spacing`` apart, and the
+ball loose on the halfway line's centre but ``formation_ball_offset`` toward one team, drawn
+50/50, which gets the head start. Everything moves up to ``formation_jitter`` in x and y. Its
+start types are ``FORMATION_START_TYPES`` (named for the team nearer the ball). It is drawn
+before ``soccer_start_mix``, which applies to the other resets. With 0 the draws are exactly the
+same as before the option existed.
+
 ``mirror_share`` (soccer only, n_blue = n_red, 2026-12-05, docs/self_play_plan.md §4.1): the
 share of resets whose spawn, drawn as above, is then rotated 180 degrees about the centre spot
 with the teams swapped: blue i starts where red i would have, mirrored, and the other way round.
@@ -110,13 +121,23 @@ RESET_OPTION_KEYS = frozenset(
      # AI GENERATED (2026-11-24): soccer kickoff layouts
      "soccer_start_mix", "ball_spot_weights", "red_ball_share", "near_ball_dist",
      "opponent_ball_dist", "upfield_share",
-     "mirror_share"}  # AI GENERATED (2026-12-05)
+     "mirror_share",  # AI GENERATED (2026-12-05)
+     # AI GENERATED (2026-12-08): the halfway-line formation
+     "formation_share", "formation_distance", "formation_spacing", "formation_ball_offset",
+     "formation_jitter"}
 )
 ### AI GENERATED (2026-11-24: soccer kickoff layouts)
 START_KICKOFF_BLUE = "kickoff_blue"  # a blue is nearest the loose ball
 START_KICKOFF_RED = "kickoff_red"  # a red is nearest it, every blue goal-side of the ball
 START_KICKOFF_RED_UPFIELD = "kickoff_red_upfield"  # ...with 1 to n_blue blues past the ball
 KICKOFF_START_TYPES = (START_KICKOFF_BLUE, START_KICKOFF_RED, START_KICKOFF_RED_UPFIELD)
+### END AI GENERATED
+### AI GENERATED (2026-12-08: the halfway-line formation)
+START_FORMATION_BLUE = "formation_blue"  # lined up at the halfway line, the ball toward blue
+START_FORMATION_RED = "formation_red"  # ...the ball toward red
+FORMATION_START_TYPES = (START_FORMATION_BLUE, START_FORMATION_RED)
+# every start type that isn't one of the usual starts (the ones eval.csv plays by default)
+LAYOUT_START_TYPES = KICKOFF_START_TYPES + FORMATION_START_TYPES
 ### END AI GENERATED
 
 
@@ -138,7 +159,10 @@ class Spawn:
 _MIRRORED_START_TYPE = {START_KICKOFF_BLUE: START_KICKOFF_RED,
                         START_KICKOFF_RED: START_KICKOFF_BLUE,
                         START_KICKOFF_RED_UPFIELD: START_KICKOFF_BLUE,
-                        START_POSSESSION: START_FREE_BALL}
+                        START_POSSESSION: START_FREE_BALL,
+                        # 2026-12-08: the ball toward the other team
+                        START_FORMATION_BLUE: START_FORMATION_RED,
+                        START_FORMATION_RED: START_FORMATION_BLUE}
 
 
 def mirror_spawn(sp: Spawn) -> Spawn:
@@ -236,6 +260,17 @@ def _sample_spawn(rng, *, scenario, n_blue, n_red, field_size, player_radius, po
         return _practice_spawn(rng, n_blue, n_red, lo, hi, clearance,
                                float(options["pass_distance"]), max_tries,
                                red_ball=red_ball)
+    ### END AI GENERATED
+    ### AI GENERATED (2026-12-08: the halfway-line formation)
+    formation = float(options["formation_share"])
+    if not 0.0 <= formation <= 1.0:
+        raise ValueError(f"formation_share must be in [0, 1], got {formation}")
+    if formation > 0 and scenario != "soccer":
+        raise ValueError(f"formation_share needs the soccer scenario, got {scenario!r}")
+    # Drawn only when the option is on, so formation_share = 0 leaves every other draw unchanged
+    if formation > 0 and rng.random() < formation:
+        return _formation_spawn(rng, n_blue, n_red, lo, hi, clearance, possession_radius,
+                                options, max_tries)
     ### END AI GENERATED
     ### AI GENERATED (2026-11-24: soccer kickoff layouts)
     kickoff_mix = float(options["soccer_start_mix"])
@@ -470,6 +505,59 @@ def _kickoff_spawn(rng, n_blue, n_red, length, lo, hi, clearance, possession_rad
         )
     raise RuntimeError(f"no valid {start_type} spawn after {max_tries} tries; the constraints are "
                        f"too tight for field length {length} with {n_blue} blue + {n_red} red")
+
+
+### AI GENERATED (2026-12-08: the halfway-line formation)
+def _formation_spawn(rng, n_blue, n_red, lo, hi, clearance, possession_radius, options,
+                     max_tries) -> Spawn:
+    """A real kickoff's layout (2026-12-08). Each team stands in a line across the field
+    ``formation_distance`` from the halfway line on its own side (blues at x = -d, reds at
+    x = +d), its players ``formation_spacing`` apart and centred on y = 0. The ball starts loose
+    on the halfway line's centre spot moved ``formation_ball_offset`` toward one team (50/50),
+    whose players are then nearer it: that team gets the head start, and names the start type.
+    Every player and the ball then move uniformly up to ``formation_jitter`` in x and y; a draw
+    is kept only if everyone is inside the walls and ``min_clearance`` apart, the ball is loose,
+    and the favoured team is still strictly nearer the ball."""
+    d = float(options["formation_distance"])
+    spacing = float(options["formation_spacing"])
+    offset = float(options["formation_ball_offset"])
+    jitter = float(options["formation_jitter"])
+    blue_on = bool(rng.random() < 0.5)
+    start_type = START_FORMATION_BLUE if blue_on else START_FORMATION_RED
+
+    def line(n, x):
+        ys = (np.arange(n) - (n - 1) / 2.0) * spacing
+        return np.stack([np.full(n, x), ys], axis=-1).reshape(n, 2)
+
+    blue0, red0 = line(n_blue, -d), line(n_red, d)
+    ball0 = np.array([-offset if blue_on else offset, 0.0])
+    for _ in range(max_tries):
+        blue = blue0 + rng.uniform(-jitter, jitter, size=blue0.shape)
+        red = red0 + rng.uniform(-jitter, jitter, size=red0.shape)
+        ball = ball0 + rng.uniform(-jitter, jitter, size=2)
+        players = np.concatenate([blue, red])
+        if np.any(ball < lo) or np.any(ball > hi) or np.any(players < lo) or np.any(players > hi):
+            continue  # outside the walls
+        if len(players) > 1:
+            gaps = np.linalg.norm(players[:, None, :] - players[None, :, :], axis=-1)
+            if gaps[np.triu_indices(len(players), k=1)].min() < clearance:
+                continue
+        to_blue = np.linalg.norm(blue - ball, axis=-1).min(initial=np.inf)
+        to_red = np.linalg.norm(red - ball, axis=-1).min(initial=np.inf)
+        if min(to_blue, to_red) <= possession_radius:
+            continue  # the ball starts loose
+        if (to_blue >= to_red) if blue_on else (to_red >= to_blue):
+            continue  # the favoured team must be nearer the ball
+        return Spawn(
+            start_type=start_type,
+            blue_pos=tuple((float(x), float(y)) for x, y in blue),
+            red_pos=tuple((float(x), float(y)) for x, y in red),
+            ball_pos=(float(ball[0]), float(ball[1])),
+            holder=None,
+        )
+    raise RuntimeError(f"no valid {start_type} spawn after {max_tries} tries; check the "
+                       f"formation options for {n_blue} blue + {n_red} red")
+### END AI GENERATED
 
 
 def _ball_near(rng: np.random.Generator, blue: np.ndarray, radius: float) -> np.ndarray:

@@ -59,7 +59,9 @@
 #     snapshot. Shared self-play: the advantage and critic diagnostics count
 #     the rows that train, and red_rows_trained logs their share of red's
 #     rows. Fouls (docs/foul_plan.md): the foul columns in train.csv and in
-#     eval.csv's head-to-head games. (Austin Beinder)
+#     eval.csv's head-to-head games. The halfway-line formation's per-start
+#     columns, in runs whose starts use it. The lr decay can run over
+#     rl.ppo.lr_decay_steps and end at rl.ppo.lr_floor. (Austin Beinder)
 # ==============================================================================
 """Training loop (walk-through steps 0-6) and its command-line entry point.
 
@@ -193,6 +195,10 @@ def train(
     n_iters = cfg.run.total_steps // T
     by_start = cfg.shared.scenario == "soccer"  # AI GENERATED (2026-11-24): win / loss per start type
     fouls = cfg.shared.soccer.fouls  # AI GENERATED (2026-12-05): the foul columns
+    ### AI GENERATED (2026-12-08): the formation's per-start columns, if any reset can draw it
+    formations = by_start and (cfg.shared.start.formation_share > 0 or (
+        curriculum is not None and curriculum.reset_options().get("formation_share", 0) > 0))
+    ### END AI GENERATED
     log(
         f"[train] env={cfg.run.env} scenario={cfg.shared.scenario} {cfg.shared.n_blue}v{cfg.shared.n_red} "  # AI GENERATED (env=)
         f"critic={cfg.rl.critic_input} gamma={cfg.gamma:.4f} seed={cfg.run.seed} "
@@ -239,7 +245,8 @@ def train(
                     "env_steps": iteration * T,
                     "mode": "deterministic" if deterministic else "stochastic",
                     # AI GENERATED (2026-11-24: by_start; 2026-12-05: fouls)
-                    **summarize(records, by_start=by_start, fouls=fouls),
+                    **summarize(records, by_start=by_start, fouls=fouls,
+                                formations=formations),  # AI GENERATED (2026-12-08)
                 }
                 ### AI GENERATED (2026-12-05: self-play head-to-head, both on half-mirrored starts)
                 if pool is not None:
@@ -307,7 +314,12 @@ def train(
                     pre["red_rows_trained"] = float(buf.valid[:, buf.n_blue:].mean())
                 ### AI GENERATED (2026-11-24: rl.ppo.lr_decay; the column only when it decays)
                 if cfg.rl.ppo.lr_decay == "linear":
-                    lr = cfg.rl.ppo.lr * (1.0 - (it - 1) / n_iters)  # lr at it 1, lr / n_iters last
+                    ### AI GENERATED (2026-12-09: over lr_decay_steps, down to lr_floor, then held)
+                    p = cfg.rl.ppo
+                    decay_iters = max(1, p.lr_decay_steps // T) if p.lr_decay_steps else n_iters
+                    left = max(0.0, 1.0 - (it - 1) / decay_iters)  # by default lr / n_iters last
+                    lr = p.lr * (p.lr_floor + (1.0 - p.lr_floor) * left)
+                    ### END AI GENERATED
                     updater.set_lr(lr)
                     pre["lr"] = lr
                 ### END AI GENERATED
@@ -317,7 +329,8 @@ def train(
                     "env_steps": it * T,
                     # AI GENERATED (2026-11-24: by_start)
                     **{f"ep_{k}": v for k, v
-                       in summarize(stats.episodes, by_start, fouls).items()},  # fouls: 2026-12-05
+                       in summarize(stats.episodes, by_start, fouls,  # fouls: 2026-12-05
+                                    formations).items()},  # AI GENERATED (2026-12-08)
                     **pre,
                     **upd,
                     **cur,  # AI GENERATED (curriculum columns)
