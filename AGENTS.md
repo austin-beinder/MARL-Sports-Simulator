@@ -43,7 +43,9 @@ Usage:
   - 2026-12-05: The Self-play section (docs/self_play_plan.md): learned red,
     the mirror, the opponent pool, shared training, soccer_1v1.toml's
     self_play stage, its frozen comparison; layout and commands. The Fouls
-    section (docs/foul_plan.md) and its fouls stage.
+    section (docs/foul_plan.md) and its fouls stage. Soccer stages gate on the
+    win rate; soccer_1v1.toml's dribbling_red and two_v_two use it. The
+    halfway-line formation, the self-play stages' training starts.
 -->
 
 # AGENTS.md
@@ -149,7 +151,9 @@ configs/*.toml -> marl.common.config.Config
   (which adds the ICD `goal` event). `Ball.goal_lanes` lets a kick at a goal's mouth go in instead
   of being clamped back by `play_area`; keep-away leaves it empty.
 - RL side: base reward `goal` pays ±1 / (1 − γ), so the learner sees ±1 per goal after the
-  (1 − γ) scale. `pbrs_ball_to_goal` (soccer only) is potential-based on the ball's distance to
+  (1 − γ) scale. `rl.reward.time_cost` (goals per second, default 0) charges every step, both
+  teams in self-play, so a stalled game costs something; `time_cost × horizon_seconds` must stay
+  under 1 goal. `pbrs_ball_to_goal` (soccer only) is potential-based on the ball's distance to
   red's goal. In soccer `pbrs_ball_acquisition` treats a red-held ball like a loose one. `o_i` ends
   with a `goals` block (attacking and defending goal centres relative to the agent), so keep-away
   actors warm-start into soccer like a growing team. `train.csv` / `eval.csv` log `win_rate`,
@@ -162,14 +166,17 @@ configs/*.toml -> marl.common.config.Config
   stages 1-2 are `keepaway_1v1.toml`'s `go_to_target` and `free_ball`, with the same settings
   (their own base config, `configs/keepaway_1v1.toml`) but a 400k cap on `free_ball`, so soccer starts from a 1v1 keep-away
   actor that keeps its red columns (a 1v0 empty-net stage first was dropped: 1v1 → 1v0 → 1v1
-  throws red's columns away). The soccer stages have no gates (survival says nothing in soccer):
-  200k steps for `dribbling_red` and `two_v_two` (they were 1M each; the results below are from
-  then), 1M for `self_play`:
+  throws red's columns away). `dribbling_red` and `two_v_two` gate on a 70% and a 50% win rate (a
+  soccer stage's gate scores wins, not survival: below) and stop at 500k steps if it never passes (they
+  were 1M each, then 200k with no gate; the results below are from the 1M runs); `self_play` has
+  no gate and runs 1M:
   3. `dribbling_red`: 1v1 against the dribbling red. Its first run reached ~85% wins by 200k steps,
      then settled near 70–75%.
   4. `two_v_two`: 2v2, two dribbling reds with blue's speeds: `red_max_speed = 2.0` and
      `red_carry_speed_factor = 0.75` (2.0 m/s free, 1.5 m/s carrying), `new_player_init =
-     "random"`, `rl.ppo.lr_decay = "linear"`. With a constant lr it peaked, then slid: red carrying
+     "random"`, `rl.ppo.lr_decay = "linear"` over its first 200k steps to a 10% floor
+     (`lr_decay_steps`, `lr_floor`: decayed over the whole 500k cap, it stalled near 15% wins).
+     With a constant lr it peaked, then slid: red carrying
      at 2.0 m/s, ~65% wins at ~250k steps down to ~56%; carrying at 1.5 m/s, ~73% through ~330k
      down to ~60%, both times as the blues' movement grew more random and passive. With lr decay
      it held ~69-71% to 560k, but losses crept up (25% -> 30%): the usual starts always favour
@@ -184,6 +191,14 @@ configs/*.toml -> marl.common.config.Config
   (`kickoff_blue`, `kickoff_red`, `kickoff_red_upfield`), and soccer runs log `win_rate_<start>` /
   `loss_rate_<start>` / `n_<start>` per start type (`normal` = the usual starts) in the CSVs; the
   soccer figure's fifth panel plots them.
+- The halfway-line formation (`[shared.start] formation_share` and its options, `_formation_spawn`):
+  a real kickoff's layout. Each team in a line across the field `formation_distance` (1 m) from
+  the halfway line on its own side, teammates `formation_spacing` (3 m) apart, the ball loose
+  `formation_ball_offset` (0.5 m) from the centre spot toward one team (50/50), which is then
+  nearer it; everything jittered up to `formation_jitter` (0.25 m). Drawn before
+  `soccer_start_mix`. Start types `formation_blue` / `formation_red` (the team nearer the ball),
+  in reset's info; their CSV columns appear only in runs whose starts can draw it (`train()`
+  checks the config and the curriculum's training starts), so other runs' CSVs are unchanged.
 
 ## Self-play
 
@@ -218,9 +233,14 @@ Plan and literature: `docs/self_play_plan.md`. Soccer only, PyBullet only, `n_bl
   scripted stages), plus head-to-head `win_rate_vs_start` / `_vs_lag` (and loss, draw) against
   the starting actor and the snapshot `eval_lag` (50) iterations back (`lag_iteration`), on
   half-mirrored starts.
-- `curriculum/soccer_1v1.toml` stage 5, `self_play`: 2v2, `mode = "shared"` with the defaults,
-  1M steps, `lr_decay = "linear"`, `eval_every = 20`, `train_start` = two_v_two's kickoff layouts
-  plus `mirror_share = 0.5`. `curriculum/soccer_self_play_frozen.toml` is the comparison
+- `curriculum/soccer_1v1.toml` stage 5, `self_play`: 2v2, `mode = "shared"` with
+  `latest_share = 0.7` and `scripted_share = 0.15` (pool 15%), 1M steps, `lr_decay = "linear"`
+  over the first 400k steps to a 10% floor, `rl.reward.time_cost = 0.02`, `eval_every = 20`.
+  `train_start`: `formation_share = 0.3` (the halfway-line formation, below), the rest
+  two_v_two's kickoff layouts with `mirror_share = 0.5`. Trained from the formation alone
+  (2026-12-08), the games stalled (85-92% draws by mid-run, kicks nearly gone,
+  `docs/self_play_plan.md` §10.2). eval.csv keeps the usual starts. The frozen and fouls curricula
+  use the same training starts, time cost and lr schedule. `curriculum/soccer_self_play_frozen.toml` is the comparison
   (`mode = "frozen"`, `latest_share = 0`) from the same warm start (`init_from`, that
   curriculum's `two_v_two` final.pt); first results in `docs/self_play_plan.md` §10.
   `configs/soccer_2v2_self_play.toml` is the regression case.
@@ -435,6 +455,11 @@ fouls = true` needs `red_policy = "learned"`, and a game against a scripted red 
   memory across steps (`PassMemory`), so every episode loop passes its own
   `RewardModule.new_episode()` to `parts()`. One `RewardModule` is shared
   by training and the in-process evaluator, which can both be mid-episode.
+- A soccer stage's gate scores each training game 1 for a win, else 0, counting only games
+  from the usual starts (eval.csv's; a `[stage.train_start]` kickoff layout doesn't count).
+  `soccer_1v1.toml` uses `window = 50`, `confidence = 1.0`, so a 0.7 threshold needs ~76% over
+  the window, and `two_v_two`'s 0.5 ~57% (0.7 never passed: lr decay runs over the 500k cap, so
+  the lr stayed high and the blues stalled near 15% wins in eval; the 2026-12-08 run). A self-play stage can't have a gate (`run_curriculum` refuses it).
 - A stage without `threshold` has no gate and runs to its step cap. The
   critic carries into the next stage only if the scenario and reward match;
   otherwise only the actor does.
@@ -469,7 +494,9 @@ fouls = true` needs `red_policy = "learned"`, and a game against a scripted red 
   `run.env = "mock"`) for the fast stand-in. Override any key with
   `--set section.key=value`.
 - `rl.ppo.lr_decay` (default `"none"`): `"linear"` anneals both optimizers' lr from `rl.ppo.lr` to
-  0 over the run and adds an `lr` column to `train.csv`.
+  0 over the run and adds an `lr` column to `train.csv`. `lr_decay_steps` (default 0 = the run)
+  sets the decay's length in env steps, and `lr_floor` (a fraction of `lr`, default 0) where it
+  ends; the lr then stays there.
 - Run directories always name their env: `runs/<config>_<env>_seed<N>/`
   (e.g. `keepaway_1v1_pybullet_seed0`, `keepaway_1v1_mock_seed0`), and
   calibration tables are `calibration_<config>_<env>.csv`. Runs from before

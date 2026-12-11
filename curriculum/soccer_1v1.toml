@@ -18,13 +18,19 @@
 #     stages (go_to_target, free_ball) are stages 1-2 here, so one run trains
 #     from a fresh network to 2v2 soccer.
 #   - 2026-12-05: Stage 5, self_play: 2v2 against the actor itself through the
-#     mirror, the shared mode of docs/self_play_plan.md.
+#     mirror, the shared mode of docs/self_play_plan.md; its training games
+#     start in the halfway-line formation. dribbling_red and two_v_two gate on
+#     the win rate over the usual starts (70% and 50%), capped at 500k steps;
+#     two_v_two anneals its lr over its first 200k steps, then holds it.
+#     self_play (2026-12-10): 30% formation starts, the rest two_v_two's
+#     kickoff layouts, 15% scripted games, a time cost, lr over 400k steps.
 # ==============================================================================
 # Soccer from a fresh network (see the docstring in runner.py for how stages work). Stages 1-2 are
 # the first two stages of curriculum/keepaway_1v1.toml, with the same settings (their own base
 # config, configs/keepaway_1v1.toml) apart from a shorter cap on free_ball; stages 3-4 are soccer.
-# free_ball (400k), dribbling_red and two_v_two (200k each) were cut back from 1.5M, 1M and 1M:
-# they're the road to self-play, not the result.
+# free_ball (400k) was cut back from 1.5M: it's the road to self-play, not the result.
+# dribbling_red and two_v_two (2026-12-08) end once they win 70% and 50% of their training games
+# from the usual starts (the gate below), or at 500k steps.
 #   1. go_to_target: keep-away's warm-up. No red; the ball is a fixed target and the reward is
 #      minus the distance to it. No gate, so it runs its full budget.
 #   2. free_ball:    1v1 keep-away from a loose ball within 1 m of blue, then 2 m, then 3 m each
@@ -42,8 +48,10 @@
 #      both for the new players.
 #   5. self_play: 2v2 against itself (docs/self_play_plan.md). Red is the same actor, seeing the
 #      game rotated 180 degrees with the teams swapped, so it too attacks "east"; it moves under
-#      blue's speed rules. Each game's red is the latest actor (80%; its experience trains the
-#      network too), a snapshot from the pool (15%) or the scripted dribbling red (5%). eval.csv
+#      blue's speed rules. 30% of training games start lined up at the halfway line, like a real
+#      kickoff, the rest from two_v_two's kickoff layouts. Each game's red is the latest actor
+#      (70%; its experience trains the network too), a snapshot from the pool (15%) or the
+#      scripted dribbling red (15%). Every second of play costs both teams 0.02 goals. eval.csv
 #      still plays the scripted red, plus head to head against stage 4's actor (_vs_start) and the
 #      actor 50 iterations back (_vs_lag).
 #
@@ -54,8 +62,13 @@
 # and soccer's goals are different returns. A 1v0 empty-net stage before soccer was dropped:
 # going 1v1 -> 1v0 -> 1v1 throws red's columns away and makes the actor relearn them.
 #
-# The soccer stages have no gate: the runner's gate scores survival (episode length), and in
-# soccer a short episode means somebody scored, either side. Watch win_rate / loss_rate in
+# The soccer stages' gate scores wins, not survival (in soccer a short episode means somebody
+# scored, either side): each training game from the usual starts scores 1 for a win, else 0, and
+# the stage moves on when the last 50 such games' win rate, less one standard error, reaches the
+# threshold: 70% in dribbling_red, 50% in two_v_two. A one-standard-error margin over 50 games is
+# 6-7 points, so in practice the bars are ~76% and ~57% over the window. two_v_two's kickoff layouts
+# don't count (eval.csv plays the usual starts too).
+# self_play has no gate: a win rate against itself says nothing. Watch win_rate / loss_rate in
 # train.csv and eval.csv.
 #
 #   python curriculum/runner.py curriculum/soccer_1v1.toml --seed 0
@@ -102,11 +115,18 @@ max_ball_dist = 3.0         # the stage's real task, which eval.csv measures: th
 
 [[stage]]
 name = "dribbling_red"
-total_steps = 200_000       # no threshold = no gate: always runs this many steps
+total_steps = 500_000       # the cap, if the gate never passes
+threshold = 0.7             # win rate over the training games from the usual starts
+confidence = 1.0            # standard errors below the window's mean that must still reach it
+window = 50                 # games (~8 iterations here)
 
 [[stage]]
 name = "two_v_two"
-total_steps = 200_000       # no gate, like stage 1
+total_steps = 500_000       # the cap, if the gate never passes
+threshold = 0.5             # lower than dribbling_red's: 2v2 runs have peaked at ~61-72% wins
+                            # (2026-12-09; it was 0.7, which never passed). Only the ~20% of
+confidence = 1.0            # training games from the usual starts count, so the window fills
+window = 50                 # in ~50 iterations (~100k steps)
 
 [stage.overrides.shared]
 n_blue = 2                  # a teammate for blue (same shared policy)...
@@ -125,9 +145,12 @@ new_player_init = "random"  # the new teammate's and red's input columns start a
                             # start (zero columns were barely used after 180k steps in passing_3v1)
 
 [stage.overrides.rl.ppo]
-lr_decay = "linear"         # lr 3e-4 -> 0 over the stage. With a constant lr, both 2v2 runs
-                            # peaked (~65-73% wins at 250-330k steps), then slid to ~56-60% as the
-                            # blues' movement grew more random and passive
+lr_decay = "linear"         # lr 3e-4 -> 3e-5 over the first 200k steps, then held there. With a
+lr_decay_steps = 200_000    # constant lr, both 2v2 runs peaked (~65-73% wins at 250-330k steps),
+lr_floor = 0.1              # then slid to ~56-60% as the blues' movement grew more random and
+                            # passive. Decayed over the whole 500k cap (2026-12-08), the lr stayed
+                            # high too long: the blues stalled near 15% wins in eval, where the
+                            # same start decayed over 200k reached 30-48% (2026-12-09)
 
 # Training starts only (eval.csv keeps the usual starts, so it compares with the earlier runs).
 # The usual starts always favour blue (a blue holds the ball, or it is loose nearer a blue), and
@@ -146,7 +169,7 @@ upfield_share = 0.5             # half of those put 1 or 2 blues upfield (past t
 
 [[stage]]
 name = "self_play"
-total_steps = 1_000_000     # no gate, like the other soccer stages
+total_steps = 1_000_000     # no gate: a win rate against itself says nothing
 
 [stage.overrides.shared]
 n_blue = 2                  # self-play needs n_blue = n_red: one network plays both teams
@@ -159,23 +182,36 @@ red_policy = "learned"      # red is the actor too, through the mirror (marl/rl/
 red_carry_speed_factor = 0.75
 
 [stage.overrides.rl.self_play]
-mode = "shared"             # red's experience trains the same network when red is the latest actor.
-                            # The defaults: 80% of games against the latest actor, 5% against the
-                            # scripted dribbling red, 15% against a snapshot from the newest half of
-                            # the pool (a snapshot every 10 iterations, the newest 50 kept)
+mode = "shared"             # red's experience trains the same network when red is the latest actor
+latest_share = 0.7          # 70% of games against the latest actor (default 0.8)...
+scripted_share = 0.15       # ...15% against the scripted dribbling red (default 0.05: with it, wins
+                            # against the scripted red fell from ~100% to ~25-60% in training as
+                            # the play turned passive, 2026-12-10), and 15% against a snapshot from
+                            # the newest half of the pool (a snapshot every 10 iterations, 50 kept)
+
+[stage.overrides.rl.reward]
+time_cost = 0.02            # goals per second of play, both teams (2026-12-10): a full 30 s
+                            # draw costs 0.6 of a goal, so stalling costs something; conceding
+                            # still costs far more
 
 [stage.overrides.rl.ppo]
-lr_decay = "linear"         # as in two_v_two
+lr_decay = "linear"         # 3e-4 -> 3e-5 over the first 400k steps, then held (2026-12-10; was
+lr_decay_steps = 400_000    # over the whole 1M, which kept the lr high while the play stalled)
+lr_floor = 0.1
 
 [stage.overrides.run]
 eval_every = 20             # each evaluation plays 3 x 50 games (scripted red, start actor, lagged)
 
-# Training starts only (eval.csv keeps the usual starts against the scripted red, comparable with
-# two_v_two). two_v_two's kickoff layouts, with half of all starts mirrored (teams swapped,
-# rotated 180 deg), so every layout is as likely from either side.
+# Training starts only (eval.csv keeps the usual starts, against the scripted red and head to
+# head, comparable with two_v_two and the earlier self-play runs). The formation draws first.
 [stage.train_start]
-mirror_share = 0.5
-soccer_start_mix = 0.8
-ball_spot_weights = [2, 2, 1]
+formation_share = 0.3       # 30% of training games start like a real kickoff: each team lined up
+                            # across the field 1 m from the halfway line on its own side, the ball
+                            # 0.5 m from the centre spot toward one team (50/50). 2026-12-10: was
+                            # 1.0, and from those even starts few games ended in a goal: by mid-run
+                            # 85-92% were draws and the kicks had nearly stopped
+mirror_share = 0.5          # the rest as before 2026-12-08: two_v_two's kickoff layouts (80% of
+soccer_start_mix = 0.8      # them; the usual starts the other 20%), with half of all starts
+ball_spot_weights = [2, 2, 1]  # mirrored, so every layout is as likely from either side
 red_ball_share = 0.65
 upfield_share = 0.5

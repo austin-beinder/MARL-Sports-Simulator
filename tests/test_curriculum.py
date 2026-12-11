@@ -41,7 +41,13 @@
 #   - 2026-12-05: soccer_1v1.toml's self_play stage, the frozen comparison
 #     curriculum (docs/self_play_plan.md) and the fouls stage (docs/foul_plan.md);
 #     soccer_1v1.toml's shorter caps on free_ball, dribbling_red and two_v_two; the fouls
-#     stage's free_kicks and contact_individual.
+#     stage's free_kicks and contact_individual. Soccer stages gate on the win
+#     rate over the usual starts (dribbling_red at 70%, two_v_two at 50%, 500k
+#     caps; two_v_two's lr decays over 200k steps to a 10% floor), and a
+#     self-play stage can't have a gate. The self-play stages train from the
+#     halfway-line formation (2026-12-10: 30% of games, the rest kickoff
+#     layouts), with a time cost and an lr decay over 400k steps; self_play
+#     plays the scripted red in 15% of games.
 # ==============================================================================
 """Tests for curriculum training (curriculum/runner.py and train()'s hooks).
 
@@ -72,13 +78,13 @@ from curriculum.runner import (
     training_start_config,  # AI GENERATED (2026-11-24)
 )
 from marl.common.config import config_from_dict, config_to_dict
-from marl.common.spawn import START_FREE_BALL, sample_spawn
+from marl.common.spawn import START_FREE_BALL, START_KICKOFF_RED, START_POSSESSION, sample_spawn
 from marl.envs.mock_env import MockEnv
 from marl.rl.checkpoint import warm_start
 from marl.rl.networks import MOVE, build_networks
 from marl.rl.state import parse_state
 from marl.rl.reward import RewardModule
-from marl.rl.rollout import Featurizer, RolloutCollector, make_buffer
+from marl.rl.rollout import EpisodeRecord, Featurizer, RolloutCollector, make_buffer
 from marl.rl.train import train
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -446,6 +452,31 @@ def test_stage_without_levels_and_keep_training_after_passing():
     assert ctl.passed_last_level and not ctl.finished
 
 
+def test_soccer_stages_gate_on_wins_from_the_usual_starts():
+    stage = Stage(name="dribbling_red", total_steps=1000, threshold=0.7, window=4)
+    ctl = StageCurriculum(stage, {}, max_episode_steps=600, log=lambda _m: None, win_gate=True)
+
+    def game(outcome, start=START_POSSESSION, length=600):
+        return EpisodeRecord(length=length, terminated=outcome != "draw",
+                             truncated=outcome == "draw", start_type=start, mean_reward=0.0,
+                             outcome=outcome)
+
+    # long draws would pass a survival gate; kickoff layouts don't count at all
+    ctl.update([game("draw"), game("loss", length=100), game("win", START_KICKOFF_RED)])
+    assert list(ctl.gate.scores) == [0.0, 0.0] and not ctl.finished
+    ctl.update([game("win", length=100)] * 4)
+    assert ctl.gate.mean() == 1.0 and ctl.finished and ctl.passed_last_level
+
+
+def test_a_self_play_stage_cant_have_a_gate(tmp_path):
+    path = tmp_path / "gated_self_play.toml"
+    path.write_text('name = "x"\nconfig = "configs/soccer_2v2_self_play.toml"\n'
+                    '[[stage]]\nname = "self_play"\ntotal_steps = 2048\nthreshold = 0.6\n',
+                    encoding="utf-8")
+    with pytest.raises(ValueError, match="self-play stage can't have a gate"):
+        run_curriculum(load_curriculum(path), out_dir=tmp_path / "out", log=lambda _m: None)
+
+
 # --- Loading -------------------------------------------------------------------------------------
 ### AI GENERATED (2026-11-24: [stage.train_start])
 def test_train_start_changes_training_resets_but_not_eval(tmp_path):
@@ -772,10 +803,11 @@ def test_soccer_curriculum_loads():
     c.stages = c.stages[2:4]  # the scripted-red soccer stages, as they were before 2026-11-29
     ### END AI GENERATED
     configs = stage_configs(c)
-    # survival says nothing in soccer: no gate
-    assert all(s.threshold is None for s in c.stages)
+    # 2026-12-08: a win rate over the usual starts (70%, then 50% in 2v2) or 500k steps
+    assert [(s.threshold, s.confidence, s.window) for s in c.stages] == [(0.7, 1.0, 50),
+                                                                         (0.5, 1.0, 50)]
     assert all(cfg.shared.scenario == "soccer" and cfg.shared.soccer.red_policy == "dribble"
-               and cfg.run.total_steps == 200_000 and cfg.run.env == "pybullet"
+               and cfg.run.total_steps == 500_000 and cfg.run.env == "pybullet"
                and cfg.rl.kick_enabled for cfg in configs)
     assert [(cfg.shared.n_blue, cfg.shared.n_red) for cfg in configs] == [(1, 1), (2, 2)]
     # stage 2 (2026-11-24): red has blue's speeds, 2.0 m/s free and 1.5 m/s carrying
@@ -787,6 +819,9 @@ def test_soccer_curriculum_loads():
             == two.red_max_speed * two.soccer.red_carry_speed_factor == 1.5)
     assert [cfg.rl.new_player_init for cfg in configs] == ["zero", "random"]
     assert [cfg.rl.ppo.lr_decay for cfg in configs] == ["none", "linear"]  # 2026-11-24
+    # 2026-12-09: over two_v_two's first 200k steps, to 10%, whatever the cap
+    assert [(cfg.rl.ppo.lr_decay_steps, cfg.rl.ppo.lr_floor) for cfg in configs] == [
+        (0, 0.0), (200_000, 0.1)]
     ### AI GENERATED (2026-11-24): stage 2 trains mostly from kickoff layouts; eval doesn't
     assert c.stages[0].train_start == {}
     assert all(cfg.shared.start.soccer_start_mix == 0 for cfg in configs)  # eval: usual starts
@@ -808,14 +843,25 @@ def test_self_play_stage_and_its_frozen_comparison():
         assert cfg.shared.scenario == "soccer" and cfg.shared.soccer.red_policy == "learned"
         assert (cfg.shared.n_blue, cfg.shared.n_red) == (2, 2) and cfg.rl.kick_enabled
         assert cfg.shared.start.mirror_share == 0  # eval: the usual starts, scripted red
-    assert shared_cfg.rl.self_play.mode == "shared" and shared_cfg.rl.self_play.latest_share == 0.8
+    assert shared_cfg.rl.self_play.mode == "shared"
+    # 2026-12-10: 70% latest, 15% scripted, so 15% pool
+    assert (shared_cfg.rl.self_play.latest_share, shared_cfg.rl.self_play.scripted_share) == (
+        0.7, 0.15)
+    for cfg in (shared_cfg, frozen_cfg):  # 2026-12-10: a time cost, the lr over 400k to 10%
+        assert cfg.rl.reward.time_cost == 0.02
+        assert (cfg.rl.ppo.lr_decay_steps, cfg.rl.ppo.lr_floor) == (400_000, 0.1)
     assert frozen_cfg.rl.self_play.mode == "frozen" and frozen_cfg.rl.self_play.latest_share == 0
     # the same stage apart from the opponent scheme
     assert (config_to_dict(replace(frozen_cfg, rl=replace(frozen_cfg.rl,
                                                           self_play=shared_cfg.rl.self_play)))
             == config_to_dict(shared_cfg))
     assert c.stages[-1].train_start == frozen.stages[0].train_start
-    assert training_start_config(shared_cfg, c.stages[-1]).shared.start.mirror_share == 0.5
+    # 2026-12-08: training games start in the halfway-line formation; eval keeps the usual starts.
+    # 2026-12-10: 30% of them; two_v_two's kickoff layouts, half mirrored, the rest
+    two = c.stages[-2].train_start
+    assert c.stages[-1].train_start == {"formation_share": 0.3, "mirror_share": 0.5, **two}
+    assert training_start_config(shared_cfg, c.stages[-1]).shared.start.formation_share == 0.3
+    assert shared_cfg.shared.start.formation_share == 0
 
 
 def test_the_fouls_stage_is_self_play_with_fouls_and_more_scripted_games():

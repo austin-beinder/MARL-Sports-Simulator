@@ -13,7 +13,9 @@
 #   - 2026-12-05: Shared self-play: red's rows and reward in the buffer, the
 #     masked minibatches, a tiny shared run.
 #   - 2026-12-05: watch_episodes with a learned red; the soccer figure of a
-#     self-play run.
+#     self-play run. The halfway-line formation (shared.start.formation_share):
+#     its layout, shares, mirror, checks, the env's start_type and the
+#     per-start columns.
 # ==============================================================================
 """Soccer self-play (docs/self_play_plan.md): a learned red through the ICD, mirrored spawns,
 the mirror (red's view), the opponent pool, and shared training (red's rows in the buffer)."""
@@ -26,17 +28,19 @@ import torch
 
 from marl.baselines import make_baseline
 from marl.common.config import config_from_dict
-from marl.common.spawn import (START_FREE_BALL, START_KICKOFF_BLUE, START_KICKOFF_RED,
-                               START_KICKOFF_RED_UPFIELD, START_POSSESSION, Spawn, mirror_spawn,
-                               sample_spawn)
+from marl.common.spawn import (FORMATION_START_TYPES, START_FORMATION_BLUE,
+                               START_FORMATION_RED, START_FREE_BALL, START_KICKOFF_BLUE,
+                               START_KICKOFF_RED, START_KICKOFF_RED_UPFIELD, START_POSSESSION,
+                               Spawn, mirror_spawn, sample_spawn)
 from marl.envs import make_env
 from marl.reporting.plots import fig_soccer_stages
 from marl.rl.buffer import RolloutBuffer, valid_rows
-from marl.rl.evaluate import actor_policy, evaluate_head_to_head, red_policy, run_episodes
+from marl.rl.evaluate import (actor_policy, evaluate_head_to_head, red_policy, run_episodes,
+                               summarize)
 from marl.rl.networks import build_networks
 from marl.rl.obs import OWN_POSSESSION
 from marl.rl.reward import PassMemory, RewardModule
-from marl.rl.rollout import Featurizer
+from marl.rl.rollout import EpisodeRecord, Featurizer
 from marl.rl.self_play import OpponentPool, mirror_info, mirror_state, red_actions
 from marl.rl.train import train
 from marl.watch import watch_episodes
@@ -466,3 +470,113 @@ def test_watch_plays_red_with_an_actor_or_the_scripted_red(with_red):
     finally:
         env.close()
     assert len(results) == 2
+
+
+# --- The halfway-line formation (shared.start.formation_share, 2026-12-08) ---------------------
+def formation_spawn(seed, n_blue=2, n_red=2, **start):
+    s = soccer(shared={"n_blue": n_blue, "n_red": n_red,
+                       "start": {"formation_share": 1.0, **start}}).shared
+    return s, sample_spawn(np.random.default_rng(seed), scenario="soccer", n_blue=n_blue,
+                           n_red=n_red, field_size=s.field_size, player_radius=s.player_radius,
+                           possession_radius=s.possession_radius,
+                           options=s.start.to_reset_options())
+
+
+@pytest.mark.parametrize("n", [1, 2, 3])
+def test_formation_lines_the_teams_up_at_the_halfway_line(n):
+    types = []
+    for seed in range(300):
+        s, sp = formation_spawn(seed, n, n)
+        st = s.start
+        d, j, off = st.formation_distance, st.formation_jitter, st.formation_ball_offset
+        types.append(sp.start_type)
+        assert sp.start_type in FORMATION_START_TYPES and sp.holder is None
+        blue, red = np.array(sp.blue_pos), np.array(sp.red_pos)
+        ball = np.array(sp.ball_pos)
+        lines = (np.arange(n) - (n - 1) / 2) * st.formation_spacing
+        assert np.all(np.abs(blue[:, 0] + d) <= j) and np.all(np.abs(red[:, 0] - d) <= j)
+        assert np.all(np.abs(blue[:, 1] - lines) <= j) and np.all(np.abs(red[:, 1] - lines) <= j)
+        toward_blue = sp.start_type == START_FORMATION_BLUE
+        assert abs(ball[0] - (-off if toward_blue else off)) <= j and abs(ball[1]) <= j
+        to_blue = np.linalg.norm(blue - ball, axis=-1).min()
+        to_red = np.linalg.norm(red - ball, axis=-1).min()
+        assert (to_blue < to_red) == toward_blue  # the favoured team is nearer
+        assert min(to_blue, to_red) > s.possession_radius  # loose
+        players = np.concatenate([blue, red])
+        gaps = np.linalg.norm(players[:, None] - players[None], axis=-1)
+        assert gaps[np.triu_indices(len(players), 1)].min() >= st.min_clearance
+    assert types.count(START_FORMATION_BLUE) / len(types) == pytest.approx(0.5, abs=0.08)
+
+
+def test_formation_share_is_its_share_and_zero_draws_as_before():
+    n = 1000
+    types = [formation_spawn(seed, formation_share=0.3)[1].start_type for seed in range(n)]
+    assert sum(t in FORMATION_START_TYPES for t in types) / n == pytest.approx(0.3, abs=0.04)
+    # the rest are the usual starts
+    assert {t for t in types if t not in FORMATION_START_TYPES} <= {START_FREE_BALL,
+                                                                     START_POSSESSION}
+    base = soccer(shared={"n_blue": 2, "n_red": 2}).shared
+    for seed in range(50):  # 0: exactly the draws of a config without the option
+        _, sp = formation_spawn(seed, formation_share=0.0)
+        assert sp == sample_spawn(np.random.default_rng(seed), scenario="soccer", n_blue=2,
+                                  n_red=2, field_size=base.field_size,
+                                  player_radius=base.player_radius,
+                                  possession_radius=base.possession_radius,
+                                  options=base.start.to_reset_options())
+
+
+def test_a_mirrored_formation_has_the_ball_toward_the_other_team():
+    _, sp = formation_spawn(0)
+    m = mirror_spawn(sp)
+    assert {sp.start_type, m.start_type} == set(FORMATION_START_TYPES)
+    assert m.ball_pos == (-sp.ball_pos[0], -sp.ball_pos[1]) and m.mirrored
+
+
+def test_formation_options_are_checked():
+    with pytest.raises(ValueError, match="formation_share needs the soccer scenario"):
+        config_from_dict({"shared": {"start": {"formation_share": 0.5}}})
+    for bad in ({"formation_share": 1.5}, {"formation_distance": 0.0},
+                {"formation_spacing": -1.0}, {"formation_ball_offset": 0.0},
+                {"formation_ball_offset": 1.0}, {"formation_jitter": -0.1}):
+        with pytest.raises(ValueError, match="formation"):
+            soccer(shared={"start": bad})
+
+
+def test_env_reports_and_places_a_formation():
+    cfg = soccer(shared={"n_blue": 2, "n_red": 2})
+    env = make_env(cfg)
+    try:
+        s, info = env.reset(seed=5, options={**cfg.shared.start.to_reset_options(),
+                                             "formation_share": 1.0})
+        assert info["start_type"] in FORMATION_START_TYPES
+        assert not any(p["has_possession"] for p in s["blue"] + s["red"])  # the ball is loose
+        assert all(p["pos"][0] < 0 for p in s["blue"]) and all(p["pos"][0] > 0 for p in s["red"])
+    finally:
+        env.close()
+
+
+def test_summarize_counts_formations_apart_from_the_usual_starts():
+    records = [EpisodeRecord(100, True, False, st, 1.0, outcome=o) for st, o in
+               ((START_FREE_BALL, "win"), (START_FORMATION_BLUE, "win"),
+                (START_FORMATION_RED, "loss"), (START_FORMATION_RED, "win"))]
+    out = summarize(records, by_start=True, formations=True)
+    assert (out["n_normal"], out["win_rate_normal"]) == (1, 1.0)
+    assert (out["n_formation_blue"], out["n_formation_red"]) == (1, 2)
+    assert out["win_rate_formation_red"] == 0.5
+    assert "n_formation_blue" not in summarize(records, by_start=True)  # only runs that use it
+
+
+def test_training_logs_formation_columns_only_when_its_starts_can_draw_it(tmp_path):
+    def first_row(name, share):
+        cfg = soccer(shared={"max_episode_steps": 30, "start": {"formation_share": share}},
+                     rl={"ppo": {"rollout_steps": 128, "num_minibatches": 4, "update_epochs": 1}},
+                     run={"total_steps": 128, "eval_every": 1, "eval_episodes": 2})
+        out = train(cfg, tmp_path / name, log=lambda _m: None).out_dir
+        with open(out / "train.csv", newline="", encoding="utf-8") as f:
+            return next(csv.DictReader(f))
+
+    row = first_row("formation", 0.5)
+    counts = {st: int(row[f"ep_n_{st}"]) for st in ("normal", *FORMATION_START_TYPES)}
+    assert sum(counts.values()) == int(row["ep_episodes"])
+    assert counts["normal"] < sum(counts.values())
+    assert "ep_n_formation_blue" not in first_row("usual", 0.0)

@@ -61,7 +61,8 @@
 #     red kicks too): it is no blue's kick in play and no pass. Fouls
 #     (docs/foul_plan.md): the goal reward prices them, RewardModule.individual
 #     charges the fouling player (and, with contact_individual, both players of
-#     the contact), and PassMemory counts them. (Austin Beinder)
+#     the contact), and PassMemory counts them. The goal reward's time_cost
+#     (2026-12-10). (Austin Beinder)
 # ==============================================================================
 """RL-side reward module (design #14, #15). The env never computes rewards.
 
@@ -169,6 +170,11 @@ Soccer (2026-11-23; the game ends on the first goal, red keeps playing when it h
   step's ``goal`` events (ICD §9). The 1 / (1 - gamma) cancels the (1 - gamma) scale, so the
   learner sees +-1 per goal, the size of keep-away's best return; a plain 1 would reach it as
   ~0.01, tiny next to any shaping.
+  ``rl.reward.time_cost`` (2026-12-10, default 0) charges ``time_cost * dt_control`` goals a
+  step, so time_cost goals per second of play; self-play's mirror charges red the same. Stalling
+  forever is worth ``-time_cost * horizon_seconds`` goals (under 1, or conceding at once would
+  beat defending). It is a step cost, not a cost at the time limit: s has no clock, so a draw
+  penalty would surprise the critic on the last step and reach only the last second or so.
 * ``pbrs_ball_to_goal`` (shaping, potential-based) -- Phi = minus the ball's distance to the
   centre of red's goal (east, ``x = Lx / 2``), over the field length. Moving the ball toward the
   goal earns, losing ground costs.
@@ -269,7 +275,8 @@ def ball_potential(s: dict, cfg: Config) -> float:
 def goal(s, actions, s_next, effective_terminal, truncated, info, cfg) -> float:
     """+-1 / (1 - gamma) per goal this step: + for blue's, - for red's (see the docstring).
     2026-12-05: a foul (docs/foul_plan.md) is a fraction of a goal for the other side:
-    rl.reward.foul_value, or teammate_foul_value for two teammates; offsetting fouls are worth 0."""
+    rl.reward.foul_value, or teammate_foul_value for two teammates; offsetting fouls are worth 0.
+    2026-12-10: minus rl.reward.time_cost goals per second of play, every step."""
     score = sum(1.0 if e["team"] == "blue" else -1.0 for e in info["events"] if e["type"] == "goal")
     ### AI GENERATED (2026-12-05: fouls)
     fouls = [e for e in info["events"] if e["type"] == "foul" and e["team"] is not None]
@@ -278,6 +285,8 @@ def goal(s, actions, s_next, effective_terminal, truncated, info, cfg) -> float:
         score -= sum((rw.teammate_foul_value if e["kind"] == "teammate" else rw.foul_value)
                      * (1.0 if e["team"] == "blue" else -1.0) for e in fouls)
     ### END AI GENERATED
+    if cfg.rl.reward.time_cost:  # AI GENERATED (2026-12-10): goals per second of play
+        score -= cfg.rl.reward.time_cost * cfg.shared.dt_control
     return score / (1.0 - cfg.gamma)
 
 

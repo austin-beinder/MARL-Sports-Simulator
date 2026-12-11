@@ -23,7 +23,8 @@
 #     the module docstring; no behaviour change.
 #   - 2026-11-28: Removed a repeated 11-23 entry left by the soccer merges.
 #     Usage entries put in date order.
-#   - 2026-12-05: The mirror_share reset option (self-play). (Austin Beinder)
+#   - 2026-12-05: The mirror_share reset option (self-play), and the
+#     halfway-line formation's options. (Austin Beinder)
 # ==============================================================================
 """Tests for config loading and validation (marl/common/config.py).
 
@@ -106,7 +107,10 @@ def test_reset_options_match_icd_keys():
                          # AI GENERATED (2026-11-24): soccer kickoff layouts
                          "soccer_start_mix", "ball_spot_weights", "red_ball_share",
                          "near_ball_dist", "opponent_ball_dist", "upfield_share",
-                         "mirror_share"}  # AI GENERATED (2026-12-05: self-play)
+                         "mirror_share",  # AI GENERATED (2026-12-05: self-play)
+                         # AI GENERATED (2026-12-08): the halfway-line formation
+                         "formation_share", "formation_distance", "formation_spacing",
+                         "formation_ball_offset", "formation_jitter"}
 
 
 def test_catch_start_mix_must_be_a_share():  # AI GENERATED (2026-11-11)

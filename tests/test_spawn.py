@@ -17,7 +17,8 @@
 #     backlog task 13). Citation cleanup (backlog task 9): one Usage entry per
 #     PR, oldest first; added the module docstring; no behaviour change.
 #   - 2026-12-05: ... and the mirror_share option (tested in
-#     tests/test_self_play.py). (Austin Beinder)
+#     tests/test_self_play.py), and the halfway-line formation options (also
+#     in tests/test_self_play.py). (Austin Beinder)
 # ==============================================================================
 """Tests for the spawn sampler (marl/common/spawn.py).
 
@@ -136,7 +137,11 @@ def test_infeasible_constraints_raise():
                      "soccer_start_mix": 0.0, "ball_spot_weights": (1.0, 1.0, 1.0),
                      "red_ball_share": 0.5, "near_ball_dist": 1.0, "opponent_ball_dist": 3.0,
                      "upfield_share": 0.5,
-                     "mirror_share": 0.0},  # AI GENERATED (2026-12-05)
+                     "mirror_share": 0.0,  # AI GENERATED (2026-12-05)
+                     # AI GENERATED (2026-12-08): the halfway-line formation (off)
+                     "formation_share": 0.0, "formation_distance": 1.0,
+                     "formation_spacing": 3.0, "formation_ball_offset": 0.5,
+                     "formation_jitter": 0.25},
             max_tries=200,
         )
 

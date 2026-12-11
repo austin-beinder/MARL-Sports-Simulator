@@ -29,6 +29,9 @@
 #     Usage entries put in date order. (JC Stinson III)
 #   - 2026-11-29: A stage's optional config key: its own base config, e.g. the
 #     keep-away stages at the start of the soccer curriculum.
+#   - 2026-12-08: Soccer stages gate on the win rate (1 for a win, else 0) over
+#     the training games from the usual starts, not on survival; a gate on a
+#     self-play stage is refused.
 # ==============================================================================
 """
 Curriculum training: run a list of training stages in order, each one starting from the
@@ -61,6 +64,10 @@ Difficulty levels (the CACTUS idea, Phan et al. 2024, papers/currcilum.pdf):
 - A stage ends at its step cap, or, with stop_when_passed, as soon as the gate passes on its
   last level. A stage without a threshold has no gate and always runs to its cap (e.g. a
   goto_target warm-up, whose episodes never end early, so survival says nothing).
+- Soccer stages (2026-12-08) score each training game 1 for a win, else 0, so the gate is on the
+  win rate. Only games from the config's usual starts count, the ones eval.csv plays: a stage's
+  kickoff layouts ([stage.train_start]) are harder, and their share would move the bar. A
+  self-play stage can't have a gate (a win rate against yourself says nothing).
 - pass_practice and pass_practice_moving stages (2026-11-09) score each episode by its pass
   completion rate, passes / kicks (0 without a kick), instead of survival, so the gate is on the
   catch rate. A pass_practice episode has one kick, so it scores 1 for a catch, else 0;
@@ -117,7 +124,7 @@ if __package__ in (None, ""):
 import numpy as np  # noqa: E402
 
 from marl.common.config import PASS_PRACTICE_SCENARIOS, Config, load_config, with_overrides  # noqa: E402
-from marl.common.spawn import RESET_OPTION_KEYS  # noqa: E402
+from marl.common.spawn import LAYOUT_START_TYPES, RESET_OPTION_KEYS  # noqa: E402
 from marl.rl.logger import CSVLogger  # noqa: E402
 from marl.rl.train import train  # noqa: E402
 
@@ -132,7 +139,8 @@ def say(message: str):
 class Stage:
     name: str
     total_steps: int  # the stage's step cap
-    # the gate: survival fraction (catch rate in pass_practice) to reach (0-1); None = no gate
+    # the gate: survival fraction (catch rate in pass_practice, win rate in soccer) to reach
+    # (0-1); None = no gate
     threshold: float | None = None
     confidence: float = 2.0  # standard errors below the mean that must still reach the threshold
     window: int = 50  # how many recent training episodes the gate looks at
@@ -274,10 +282,12 @@ class StageCurriculum:
     """
 
     def __init__(self, stage: Stage, base_options: dict, max_episode_steps: int, log=say,
-                 catch_gate: bool = False):
+                 catch_gate: bool = False, win_gate: bool = False):
         self.stage = stage
         # 2026-11-09: score episodes by passes / kicks (pass practice), not survival
         self.catch_gate = catch_gate
+        # 2026-12-08: score soccer games 1 for a win, else 0; only the usual starts count
+        self.win_gate = win_gate
         self.base_options = dict(base_options)
         self.max_episode_steps = max_episode_steps
         self.log = log
@@ -304,6 +314,9 @@ class StageCurriculum:
         if self.catch_gate:
             self.gate.add(episode.passes / episode.kicks if episode.kicks else 0.0
                           for episode in episodes)  # 2026-11-11
+        elif self.win_gate:  # 2026-12-08
+            self.gate.add(1.0 if episode.outcome == "win" else 0.0 for episode in episodes
+                          if episode.start_type not in LAYOUT_START_TYPES)
         else:
             self.gate.add(episode.length / self.max_episode_steps for episode in episodes)
         # Log the gate as it was when the decision was made, before a level change clears it
@@ -423,6 +436,11 @@ def run_curriculum(curriculum: Curriculum, *, seed=None, env=None, out_dir=None,
     configs = stage_configs(curriculum, seed, env)
     if (render or print_collisions) and configs[0].run.env != "pybullet":
         raise ValueError("render and print_collisions need the PyBullet env")
+    for stage, cfg in zip(curriculum.stages, configs):  # 2026-12-08
+        if (stage.threshold is not None and cfg.shared.scenario == "soccer"
+                and cfg.shared.soccer.red_policy == "learned"):
+            raise ValueError(f"stage {stage.name!r}: a self-play stage can't have a gate "
+                             "(threshold): its win rate is against itself")
     root = Path(out_dir) if out_dir is not None else default_out_dir(curriculum, configs[0])
     stage_dirs = [root / f"{k:02d}_{stage.name}" for k, stage in enumerate(curriculum.stages, 1)]
     ### AI GENERATED (2026-11-11: restarting from a later stage)
@@ -472,7 +490,8 @@ def run_curriculum(curriculum: Curriculum, *, seed=None, env=None, out_dir=None,
                 log(f"[curriculum] {stage.name}{train_text} (eval keeps the config's starts)")
             controller = StageCurriculum(stage, train_options,
                                          cfg.shared.max_episode_steps, log,
-                                         catch_gate=cfg.shared.scenario in PASS_PRACTICE_SCENARIOS)
+                                         catch_gate=cfg.shared.scenario in PASS_PRACTICE_SCENARIOS,
+                                         win_gate=cfg.shared.scenario == "soccer")  # 2026-12-08
             result = train(cfg, stage_dir, overwrite=overwrite, log=log, init_from=init_from,
                            curriculum=controller, render=render,
                            print_collisions=print_collisions)

@@ -10,7 +10,8 @@ Usage:
     student's ideas; the decisions in §9 are left to the student.
   - 2026-12-05: Brought §4 in line with what was built (the pool is in memory only, the
     eval and train.csv columns), recorded the decisions in §9, and wrote up the first runs
-    in §10.
+    in §10; the halfway-line formation as the training starts (§10.1); the formation-only
+    run and the changes after it (§10.2).
 -->
 
 # Self-play stage plan: red as a learned policy
@@ -352,3 +353,45 @@ Next things to try, cheapest first: raise `scripted_share` (0.05 -> 0.15) to kee
 the mix (now part of `curriculum/soccer_self_play_fouls.toml`, with the fouls of
 `docs/foul_plan.md`); seeds 1-2 before trusting the 59.5% (it is one seed); and an Elo round-robin over the
 saved `iter_*.pt` snapshots (§4.5) for a cleaner progress curve than 50-game evals.
+
+### 10.1 Training starts: the halfway-line formation (2026-12-08)
+
+From 2026-12-08 the self-play stages' training games (`soccer_1v1.toml`'s `self_play`, and the
+frozen and fouls curricula) all start like a real kickoff instead of two_v_two's kickoff layouts:
+each team lined up across the field 1 m from the halfway line on its own side, the ball loose
+0.5 m from the centre spot toward one team (50/50), which gets the head start
+(`[shared.start] formation_share = 1.0`, `marl/common/spawn.py` `_formation_spawn`). Decision by
+Austin Beinder. eval.csv keeps the usual starts, so its numbers still compare with the runs above,
+which trained from the kickoff layouts.
+
+### 10.2 The formation-only run, and what changed after it (2026-12-10)
+
+`soccer_1v1.toml` from scratch, seed 0, 2026-12-09: `two_v_two` passed its gate (50%, the lr
+annealed over its first 200k steps) at 246k steps, 68-82% wins in eval. `self_play` then trained
+1M steps from the formation alone. Training games, 50-iteration blocks:
+
+| Iterations | Draws | Kicks per step | Commanded speed | Wins vs the scripted red |
+| --- | --- | --- | --- | --- |
+| 1-150 | 40-60% | ~0.10 | 0.91-0.96 | 60-100% |
+| 251-400 | 85-92% | ~0.006 | 0.64-0.70 | 55-80% |
+| 401-488 | 69-82% | 0.01-0.02 | 0.73-0.76 | 25-58% |
+
+Eval against the scripted red fell from 74% wins to 50%; against its starting actor it never
+clearly won, and the last eval was 22% wins, 74% losses. The two teams stopped kicking, slowed
+down and ran most games to the time limit: from an even start few games end in a goal, a draw
+pays 0 and a goal against -1, so sitting back is the safe play, and the 5% of games against the
+scripted red didn't punish it. The §10 runs, which trained from two_v_two's kickoff layouts,
+didn't stall.
+
+Changes (decision by Austin Beinder; the same in the frozen and fouls curricula, apart from their
+opponent schemes):
+
+1. Training starts: `formation_share = 0.3`; the rest two_v_two's kickoff layouts, with
+   `mirror_share = 0.5`.
+2. `scripted_share = 0.15`, `latest_share = 0.7` (the pool keeps 15%), in `self_play`.
+3. `rl.reward.time_cost = 0.02`: every second of play costs both teams 0.02 of a goal, so a
+   full 30 s draw costs 0.6. A step cost rather than a draw penalty: `s` has no clock, so a
+   penalty at the time limit would reach the critic only on the last step. Stalling forever is
+   worth -0.2 goals at the 10 s horizon, so conceding never beats defending.
+4. The lr anneals over the first 400k steps to 10% (`lr_decay_steps`, `lr_floor`), then holds,
+   as `two_v_two`'s now does over 200k.
