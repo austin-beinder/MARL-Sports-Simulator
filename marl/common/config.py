@@ -57,8 +57,12 @@
 #   - 2026-12-05: The [rl.self_play] table (the opponent pool, plan §4.4) and
 #     its checks; soccer fouls (docs/foul_plan.md): the [shared.soccer] foul
 #     keys, rl.contact_obs and the rl.reward foul values; then
-#     shared.soccer.free_kicks and rl.reward.contact_individual (plan §10.1).
-#     (Austin Beinder)
+#     shared.soccer.free_kicks and rl.reward.contact_individual (plan §10.1);
+#     the halfway-line formation start options (formation_share,
+#     formation_distance, formation_spacing, formation_ball_offset,
+#     formation_jitter); rl.ppo.lr_decay_steps and rl.ppo.lr_floor (a decay
+#     over a set number of steps, then held); rl.reward.time_cost (soccer: a
+#     cost per second of play, for both teams). (Austin Beinder)
 # ==============================================================================
 """Configuration schema, TOML loading and validation.
 
@@ -189,6 +193,16 @@ class StartConfig:
     # is rotated 180 deg with the teams swapped, so every start is as likely from either side.
     # 0 = the usual starts, drawn exactly as before the option existed.
     mirror_share: float = 0.0
+    ### AI GENERATED (2026-12-08: the halfway-line formation, marl/common/spawn.py)
+    # soccer only: the share of resets that start like a real kickoff: each team in a line across
+    # the field on its own side of the halfway line, the ball a little toward one team (50/50).
+    # Drawn before soccer_start_mix, which applies to the rest. 0 = drawn exactly as before.
+    formation_share: float = 0.0
+    formation_distance: float = 1.0  # m: each line's distance from the halfway line
+    formation_spacing: float = 3.0  # m: between teammates in a line (2v2: y = +-1.5 m)
+    formation_ball_offset: float = 0.5  # m: the ball's offset from the centre spot, toward a team
+    formation_jitter: float = 0.25  # m: every player and the ball move up to this in x and y
+    ### END AI GENERATED
 
     def to_reset_options(self) -> dict[str, Any]:
         return dataclasses.asdict(self)
@@ -300,6 +314,9 @@ class RewardConfig:
     # foul_individual for the one at fault), so the player leaned on pays for lingering too
     contact_individual: float = 0.0
     ### END AI GENERATED
+    # AI GENERATED (2026-12-10): the goal reward charges each team this many goals per second of
+    # play, so a stalled game costs both; 0 = off
+    time_cost: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -319,6 +336,13 @@ class PPOConfig:
     # AI GENERATED (2026-11-24): "linear" anneals both optimizers' lr from lr at the first
     # iteration to 0 at the end of the run (CleanRL's anneal_lr); "none" keeps it constant.
     lr_decay: str = "none"
+    ### AI GENERATED (2026-12-09)
+    # The linear decay's length in env steps; 0 = the whole run (run.total_steps). After it the lr
+    # stays at its end value, so a long step cap doesn't slow the decay down.
+    lr_decay_steps: int = 0
+    # Where the linear decay ends, as a fraction of lr (0 = all the way to 0).
+    lr_floor: float = 0.0
+    ### END AI GENERATED
 
 
 ### AI GENERATED (2026-12-05)
@@ -626,6 +650,17 @@ def _validate_shared(s: SharedConfig) -> None:
     _require(0.0 <= st.mirror_share <= 1.0, "shared.start.mirror_share must be in [0, 1]")
     _require(st.mirror_share == 0 or (s.scenario == "soccer" and s.n_blue == s.n_red),
              "shared.start.mirror_share needs the soccer scenario and n_blue = n_red")
+    ### AI GENERATED (2026-12-08: the halfway-line formation)
+    _require(0.0 <= st.formation_share <= 1.0, "shared.start.formation_share must be in [0, 1]")
+    _require(st.formation_share == 0 or s.scenario == "soccer",
+             "shared.start.formation_share needs the soccer scenario")
+    _require(st.formation_distance > 0, "shared.start.formation_distance must be > 0")
+    _require(st.formation_spacing >= 0, "shared.start.formation_spacing must be >= 0")
+    _require(0 < st.formation_ball_offset < st.formation_distance,
+             "shared.start.formation_ball_offset must be in (0, formation_distance): the ball "
+             "starts between the two lines, nearer one")
+    _require(st.formation_jitter >= 0, "shared.start.formation_jitter must be >= 0")
+    ### END AI GENERATED
     _require(s.soccer.red_policy != "learned" or s.scenario == "soccer",
              "shared.soccer.red_policy = 'learned' needs the soccer scenario")
     ### END AI GENERATED
@@ -708,6 +743,14 @@ def _validate_rl(cfg: Config) -> None:
     for name in ("foul_value", "teammate_foul_value", "foul_individual", "contact_individual"):
         _require(getattr(rw, name) >= 0, f"rl.reward.{name} must be >= 0")
     ### END AI GENERATED
+    ### AI GENERATED (2026-12-10: time_cost)
+    _require(rw.time_cost >= 0, "rl.reward.time_cost must be >= 0")
+    _require(rw.time_cost == 0 or rw.base == "goal", 'rl.reward.time_cost needs base = "goal"')
+    # Stalling forever is worth -time_cost * horizon_seconds goals; at 1 goal or more, conceding
+    # at once would beat defending
+    _require(rw.time_cost * rl.horizon_seconds < 1,
+             "rl.reward.time_cost * rl.horizon_seconds must be < 1 (a goal)")
+    ### END AI GENERATED
 
     p = rl.ppo
     for name in ("rollout_steps", "num_minibatches", "update_epochs"):
@@ -723,6 +766,12 @@ def _validate_rl(cfg: Config) -> None:
         _require(getattr(p, name) > 0, f"rl.ppo.{name} must be > 0")
     _require(p.ent_coef >= 0, "rl.ppo.ent_coef must be >= 0")
     _check_option("lr_decay", p.lr_decay)  # AI GENERATED (2026-11-24)
+    ### AI GENERATED (2026-12-09)
+    _require(p.lr_decay_steps >= 0, "rl.ppo.lr_decay_steps must be >= 0")
+    _require(0 <= p.lr_floor < 1, "rl.ppo.lr_floor must be in [0, 1)")
+    _require(p.lr_decay == "linear" or (p.lr_decay_steps == 0 and p.lr_floor == 0),
+             'rl.ppo.lr_decay_steps and rl.ppo.lr_floor need lr_decay = "linear"')
+    ### END AI GENERATED
     _require(len(p.hidden_sizes) >= 1 and all(h >= 1 for h in p.hidden_sizes), "rl.ppo.hidden_sizes must be positive")
 
 

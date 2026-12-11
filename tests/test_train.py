@@ -18,6 +18,8 @@
 #   - 2026-11-24: A test for rl.ppo.lr_decay = "linear". (Austin Beinder)
 #   - 2026-11-25: Citation cleanup (backlog task 9): dropped the Prompt summary
 #     and Human review lines; added the module docstring; no behaviour change.
+#   - 2026-12-09: A test for rl.ppo.lr_decay_steps and rl.ppo.lr_floor.
+#     (Austin Beinder)
 # ==============================================================================
 """End-to-end tests of the training loop (marl/rl/train.py) on tiny configs.
 
@@ -187,6 +189,30 @@ def test_linear_lr_decay(tmp_path):
     assert load_checkpoint(plain / "checkpoints" / "final.pt")["actor_opt"]["param_groups"][0]["lr"] == lr
     with pytest.raises(ValueError, match="lr_decay"):
         with_overrides(tiny(), {"rl": {"ppo": {"lr_decay": "cosine"}}})
+### END AI GENERATED
+
+
+### AI GENERATED (2026-12-09: rl.ppo.lr_decay_steps, rl.ppo.lr_floor)
+def test_lr_decay_over_set_steps_to_a_floor(tmp_path):
+    # 4 iterations of 64 steps; the decay takes 2 of them (128 steps) and ends at 0.2 lr, then holds
+    cfg = with_overrides(tiny(), {"rl": {"ppo": {"lr_decay": "linear", "lr_decay_steps": 128,
+                                                 "lr_floor": 0.2}}})
+    res = train(cfg, tmp_path / "decay", log=quiet)
+    lr = cfg.rl.ppo.lr
+    assert [float(r["lr"]) for r in rows(res.out_dir / "train.csv")] == pytest.approx(
+        [lr, 0.6 * lr, 0.2 * lr, 0.2 * lr])
+    ckpt = load_checkpoint(res.out_dir / "checkpoints" / "final.pt")
+    assert ckpt["actor_opt"]["param_groups"][0]["lr"] == pytest.approx(0.2 * lr)
+    # A floor alone: the whole run, down to 0.2 lr (lr, 0.8, 0.6, 0.4 of the way)
+    floor = with_overrides(tiny(), {"rl": {"ppo": {"lr_decay": "linear", "lr_floor": 0.2}}})
+    res = train(floor, tmp_path / "floor", log=quiet)
+    assert [float(r["lr"]) for r in rows(res.out_dir / "train.csv")] == pytest.approx(
+        [lr, 0.8 * lr, 0.6 * lr, 0.4 * lr])
+    for bad, match in [({"lr_decay_steps": 128}, "need"), ({"lr_floor": 0.1}, "need"),
+                       ({"lr_decay": "linear", "lr_floor": 1.0}, "lr_floor"),
+                       ({"lr_decay": "linear", "lr_decay_steps": -1}, "lr_decay_steps")]:
+        with pytest.raises(ValueError, match=match):
+            with_overrides(tiny(), {"rl": {"ppo": bad}})
 ### END AI GENERATED
 
 

@@ -77,7 +77,8 @@
 #     stage's starting actor and the lagged snapshot, and the training win
 #     rate against pool snapshots; and a fouls panel (docs/foul_plan.md) once a
 #     stage calls fouls: fouls per game by kind and the share of steps with a
-#     blue-red contact. (Austin Beinder)
+#     blue-red contact. The halfway-line formation's start types in the
+#     start-type panel. (Austin Beinder)
 # ==============================================================================
 """Report figures. Reads only CSVs that training, ``scripts/evaluate.py`` and
 ``scripts/calibrate.py`` already wrote, so making figures never re-runs anything.
@@ -1066,10 +1067,14 @@ def fig_catch_stages(run_dir: str | Path, out_dir: Path) -> Path | None:
 OUTCOMES = (("win", PALETTE[2]), ("loss", PALETTE[3]), ("draw", MUTED))  # blue's view
 ### AI GENERATED (2026-11-24: soccer kickoff layouts' start types)
 START_SERIES = (("normal", MUTED), ("kickoff_blue", PALETTE[0]), ("kickoff_red", PALETTE[1]),
-                ("kickoff_red_upfield", PALETTE[4]))
+                ("kickoff_red_upfield", PALETTE[4]),
+                # AI GENERATED (2026-12-08): the halfway-line formation
+                ("formation_blue", PALETTE[5]), ("formation_red", PALETTE[6]))
 START_LABELS = {"normal": "usual starts", "kickoff_blue": "kickoff, blue on the ball",
                 "kickoff_red": "kickoff, red on the ball",
-                "kickoff_red_upfield": "kickoff, red on the ball, blues upfield"}
+                "kickoff_red_upfield": "kickoff, red on the ball, blues upfield",
+                "formation_blue": "halfway line, ball toward blue",  # AI GENERATED (2026-12-08)
+                "formation_red": "halfway line, ball toward red"}  # AI GENERATED (2026-12-08)
 ### END AI GENERATED
 
 

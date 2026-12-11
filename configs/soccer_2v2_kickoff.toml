@@ -7,11 +7,14 @@
 #   - 2026-11-28: Created this file: the regression suite's soccer case, copied
 #     from the two_v_two stage of curriculum/soccer_1v1.toml (its train_start
 #     options here apply to every reset, eval included).
+#   - 2026-12-09: rl.ppo.lr_decay_steps and lr_floor, as in the stage.
+#     (Austin Beinder)
 # ==============================================================================
 # Soccer 2v2 against two dribbling reds, from curriculum/soccer_1v1.toml's two_v_two stage, as a
 # plain config: it switches on everything the soccer PRs added that a train.py run can reach
 # (the soccer scenario, the goal reward, pbrs_ball_to_goal, red_policy = "dribble",
-# red_carry_speed_factor, rl.ppo.lr_decay and the kickoff layouts). The curriculum's
+# red_carry_speed_factor, rl.ppo.lr_decay with its decay_steps and floor, and the kickoff
+# layouts). The curriculum's
 # [stage.train_start] is runner-only; here its options are ordinary start options. PyBullet only.
 # Omitted keys take the defaults in marl/common/config.py.
 
@@ -38,6 +41,8 @@ kick_enabled = true
 
 [rl.ppo]
 lr_decay = "linear"
+lr_decay_steps = 200_000  # 3e-4 -> 3e-5 over the first 200k steps, then held
+lr_floor = 0.1
 
 [rl.reward]
 base = "goal"
